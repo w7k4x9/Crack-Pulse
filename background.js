@@ -455,7 +455,15 @@ async function aiOne(C, T, opts = {}) {
   const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 60000);
   const settings = cfg.useSettings === false ? '' : await workSettings(T);
   const run = () => AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: cfg.length || 'long' }, opts)), ac.signal);
-  try { let r; try { r = await run(); } catch (e) { if (!e.empty || /거절|성인/.test(e.message)) throw e; r = await run(); } r.usedSettings = !!settings; return r; }
+  try {
+    let r; try { r = await run(); } catch (e) { if (!e.empty || /거절|성인/.test(e.message)) throw e; r = await run(); }
+    // 끝이 잘렸으면 한 번 더: 900자 안으로 끝까지
+    if (r.cut || (r.reply || '').length > 1000) {
+      const again = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: cfg.length || 'long' }, opts, { hint: ((opts.hint || '') + '\n방금 답이 너무 길어서 끝이 잘렸어. 같은 내용을 900자 안으로 줄여서 마지막 인사까지 끝까지 써 줘.').trim() })), ac.signal).catch(() => null);
+      if (again && again.reply && !again.cut && again.reply.length <= 1000) r = again;
+    }
+    r.usedSettings = !!settings; return r;
+  }
   catch (e) { if (e.name === 'AbortError') throw new Error('AI 응답이 1분 넘게 없어서 멈췄어요.'); if (e instanceof TypeError) throw new Error('AI 서버에 연결하지 못했어요.'); throw e; }
   finally { clearTimeout(to); }
 }

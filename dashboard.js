@@ -157,7 +157,7 @@
     S.ai[id] = { busy: custom ? '말씀대로 고치는 중…' : hintKey === 'short' ? '줄이는 중…' : hintKey === 'long' ? '길게 늘이는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '작품 설정 읽고 답글 쓰는 중…' }; drawComments();
     let r = null; try { r = await send({ type: 'aiSuggest', id, hint, prev: hint && prev ? prev : '' }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
     if (!r) { S.ai[id] = {}; drawComments(); needReload(); return; }
-    if (r.ok) { S.drafts[id] = r.reply; S.ai[id] = { used: r.usedSettings, err: r.cut ? '답이 길어서 끝이 잘렸어요. 「더 짧게」를 누르거나 끝을 직접 다듬어 주세요.' : '' }; DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0, v: 2, len: DATA.ai.len }; }
+    if (r.ok) { S.drafts[id] = r.reply; S.ai[id] = { used: r.usedSettings, err: r.cut ? '답 끝부분이 조금 잘렸어요. 끝만 다듬어 주세요.' : r.reply.length > 1000 ? `크랙 댓글은 1000자까지예요 (지금 ${r.reply.length}자). 조금 줄여 주세요.` : '' }; DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0, v: 2, len: DATA.ai.len }; }
     else S.ai[id] = { err: r.error };
     drawComments();
     const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta && S.open === id) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
