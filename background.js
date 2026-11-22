@@ -454,11 +454,13 @@ async function aiOne(C, T, opts = {}) {
   if (!key) throw new Error('설정에 API 키를 넣어 주세요.');
   const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 60000);
   const settings = cfg.useSettings === false ? '' : await workSettings(T);
-  try { const r = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings }, opts)), ac.signal); r.usedSettings = !!settings; return r; }
+  const run = () => AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: cfg.length || 'long' }, opts)), ac.signal);
+  try { let r; try { r = await run(); } catch (e) { if (!e.empty || /거절|성인/.test(e.message)) throw e; r = await run(); } r.usedSettings = !!settings; return r; }
   catch (e) { if (e.name === 'AbortError') throw new Error('AI 응답이 1분 넘게 없어서 멈췄어요.'); if (e instanceof TypeError) throw new Error('AI 서버에 연결하지 못했어요.'); throw e; }
   finally { clearTimeout(to); }
 }
-async function saveSugg(id, r, basis) { const o = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}; o[id] = { reply: r.reply, summary: r.summary, kind: r.kind, at: Date.now(), basis }; await chrome.storage.local.set({ cmtSugg: o }); }
+const SUGG_V = 2; // 초안 만드는 규칙이 바뀌면 올림 → 예전 초안은 다시 만듦
+async function saveSugg(id, r, basis) { const o = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}; const { cfg } = await aiConf(); o[id] = { reply: r.reply, summary: r.summary, kind: r.kind, at: Date.now(), basis, v: SUGG_V, len: cfg.length || 'long' }; await chrome.storage.local.set({ cmtSugg: o }); }
 async function aiSuggest({ id, hint, prev }) {
   const C = await cmtGet(), T = C.threads[id]; if (!T) return { ok: false, error: '댓글을 찾지 못했어요.' };
   try { const r = await aiOne(C, T, { hint, prev }); if (!r.reply) throw new Error('AI가 빈 답을 줬어요. 다시 눌러 주세요.'); await saveSugg(id, r, T.lastOther || 0); return Object.assign({ ok: true }, r); }
@@ -472,8 +474,9 @@ async function aiSuggestAll() {
   const tell = (text, done) => chrome.runtime.sendMessage({ type: 'aiProgress', text, done }).catch(() => {});
   let made = 0, failed = 0, lastErr = '';
   try {
-    const C = await cmtGet(), have = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {};
-    const todo = Object.values(C.threads).filter(T => CK.level(T) && !(have[T.id] && have[T.id].basis === (T.lastOther || 0)))
+    const C = await cmtGet(), have = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}, len = (await aiConf()).cfg.length || 'long';
+    const ok = g => g && g.v === SUGG_V && (g.len || 'long') === len;
+    const todo = Object.values(C.threads).filter(T => CK.level(T) && !(ok(have[T.id]) && have[T.id].basis === (T.lastOther || 0)))
       .sort((a, b) => (CK.level(a) === 'reply' ? 0 : 1) - (CK.level(b) === 'reply' ? 0 : 1) || (b.lastOther || 0) - (a.lastOther || 0)).slice(0, 40)
       .sort((a, b) => a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0);
     for (let i = 0; i < todo.length; i++) {
