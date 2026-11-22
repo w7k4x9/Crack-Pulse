@@ -367,3 +367,10 @@ a.kpi[href]:hover { background: var(--panel-2); }
 .cm-rlike { border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--label-3); cursor: pointer; padding: 0 4px; margin-left: 2px; }
 .cm-rlike:hover { color: #ff2d55; }
 .cm-rlike.on { color: #ff2d55; }
+
+.cm-askrow { display: flex; gap: 6px; margin-top: 6px; }
+.cm-ask { flex: 1; font: inherit; font-size: 12.5px; padding: 4px 9px; border-radius: 6px; border: .5px solid var(--control-edge); background: var(--window); color: var(--label); outline: none; }
+.cm-ask:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.cm-recent { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
+.cm-chip { border: .5px solid var(--sep-strong); background: var(--seg-bg); color: var(--label-2); font: inherit; font-size: 11.5px; padding: 1px 9px; border-radius: 10px; cursor: pointer; }
+.cm-chip:hover { color: var(--accent); border-color: var(--accent); }

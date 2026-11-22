@@ -31,7 +31,7 @@
     DATA.payout = o.payout || null;
     DATA.cmt = o.cmt || null;
     DATA.aiCfg = Object.assign({ provider: '', model: {}, style: '' }, o.aiCfg || {}); DATA.aiKeys = o.aiKeys || {};
-    DATA.ai = { on: !!(DATA.aiCfg.provider && DATA.aiKeys[DATA.aiCfg.provider]), len: DATA.aiCfg.length || 'long' }; DATA.sugg = o.cmtSugg || {};
+    DATA.ai = { on: !!(DATA.aiCfg.provider && DATA.aiKeys[DATA.aiCfg.provider]), len: DATA.aiCfg.length || 'long', recent: DATA.aiCfg.recent || [] }; DATA.sugg = o.cmtSugg || {};
     window.hhApplyTheme(DATA.settings.theme);
   }
   let UPD = null;
@@ -122,6 +122,10 @@
   function bindCmtInputs() {
     const q = $('#cq'); if (q) q.oninput = () => { UI.cq = q.value; $('#content').innerHTML = window.PulseCmt.page(cmtCtx()); bindCmtInputs(); window.PulseCmt.fold(); };
     const w = $('#cWork'); if (w) w.onchange = () => { UI.cwork = w.value; saveUI(); drawComments(); };
+    document.querySelectorAll('[data-cask]').forEach(inp => {
+      inp.oninput = () => { CM().ask[inp.dataset.cask] = inp.value; };
+      inp.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (inp.value.trim()) askAI(inp.dataset.cask, '', inp.value); } };
+    });
     document.querySelectorAll('[data-cdraft]').forEach(ta => {
       ta.oninput = () => { CM().drafts[ta.dataset.cdraft] = ta.value; const c = document.querySelector(`[data-ccount="${ta.dataset.cdraft}"]`); if (c) c.textContent = ta.value.length; const w = document.querySelector(`[data-cph="${ta.dataset.cdraft}"]`); if (w) w.hidden = !/【[^】]*】/.test(ta.value); };
       ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendReply(ta.dataset.cdraft); } };
@@ -144,14 +148,16 @@
     chrome.runtime.reload();
   }
   const HINTS = { ooc: '독자의 상황에 맞춰, 독자가 바로 복사해 쓸 수 있는 OOC 문구나 유저노트 문구를 작품 설정에 맞게 만들어서 답글에 넣어 줘. 작가의 예전 답글처럼 "아래 내용을 유저노트에 넣어 보세요" 식으로 안내하고, 문구는 따로 줄을 나눠서 보여 줘.', short: '방금 쓴 초안을 같은 말투 그대로 더 짧게 줄여 줘 (한두 줄).', warm: '방금 쓴 초안을 같은 말투로 더 다정하고 신나게 바꿔 줘.', long: '방금 쓴 초안을 같은 말투로 더 길게 써 줘. 독자가 쓴 장면과 감정을 하나하나 짚으면서 더 깊이 공감해 줘.', answer: '독자가 물어본 것에 더 자세히 답해 줘. 작가만 아는 사실은 【작가 확인: …】로 남겨.', again: '같은 말투로 새로 하나 더 써 줘. 방금 초안과 표현을 다르게.' };
-  async function askAI(id, hintKey = '') {
+  async function askAI(id, hintKey = '', custom = '') {
     const S = CM(); if (S.ai[id] && S.ai[id].busy) return;
     const prev = S.drafts[id] || '';
-    const hint = hintKey ? HINTS[hintKey] : prev ? HINTS.again : '';
-    S.ai[id] = { busy: hintKey === 'short' ? '줄이는 중…' : hintKey === 'long' ? '길게 늘이는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '작품 설정 읽고 답글 쓰는 중…' }; drawComments();
-    let r = null; try { r = await send({ type: 'aiSuggest', id, hint, prev: hint ? prev : '' }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
+    custom = String(custom || '').trim();
+    const hint = custom ? `작가가 직접 한 요청: "${custom}"\n${prev ? '방금 쓴 초안을 이 요청대로 고쳐 줘. 요청에 없는 부분의 말투와 내용은 최대한 그대로 둬.' : '이 요청에 맞춰 답글을 써 줘.'}` : hintKey ? HINTS[hintKey] : prev ? HINTS.again : '';
+    if (custom) { S.ask[id] = ''; const rec = [custom].concat((DATA.aiCfg.recent || []).filter(h => h !== custom)).slice(0, 5); DATA.aiCfg.recent = rec; DATA.ai.recent = rec; saveAI({ recent: rec }); }
+    S.ai[id] = { busy: custom ? '말씀대로 고치는 중…' : hintKey === 'short' ? '줄이는 중…' : hintKey === 'long' ? '길게 늘이는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '작품 설정 읽고 답글 쓰는 중…' }; drawComments();
+    let r = null; try { r = await send({ type: 'aiSuggest', id, hint, prev: hint && prev ? prev : '' }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
     if (!r) { S.ai[id] = {}; drawComments(); needReload(); return; }
-    if (r.ok) { S.drafts[id] = r.reply; S.ai[id] = { used: r.usedSettings }; DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0, v: 2, len: DATA.ai.len }; }
+    if (r.ok) { S.drafts[id] = r.reply; S.ai[id] = { used: r.usedSettings, err: r.cut ? '답이 길어서 끝이 잘렸어요. 「더 짧게」를 누르거나 끝을 직접 다듬어 주세요.' : '' }; DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0, v: 2, len: DATA.ai.len }; }
     else S.ai[id] = { err: r.error };
     drawComments();
     const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta && S.open === id) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
@@ -629,6 +635,8 @@
         if (S.open === id && !S.drafts[id]) { const T = DATA.cmt.threads[id], sg = DATA.sugg[id]; if (sg && T && sg.basis === (T.lastOther || 0) && sg.v === 2 && (sg.len || 'long') === DATA.ai.len) S.drafts[id] = sg.reply; else if (DATA.ai.on && T && window.PulseCmtCore.level(T)) { drawComments(); askAI(id); return; } }
         drawComments(); const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
       if ((id = g('csend'))) { sendReply(id); return; }
+      if ((id = g('caskgo'))) { const v = (S.ask[id] || '').trim(); if (!v) { const i = document.querySelector(`[data-cask="${id}"]`); if (i) i.focus(); toast('어떻게 고칠지 적어 주세요'); return; } askAI(id, '', v); return; }
+      { const ch = t.closest('[data-chint]'); if (ch) { askAI(ch.dataset.chint, '', ch.dataset.text); return; } }
       if ((id = g('cai'))) { askAI(id, t.closest('[data-cai]').dataset.hint); return; }
       if (t.closest('#cAiAll')) { askAIAll(); return; }
       if (t.closest('#cLikeAll')) { if (S.likeAll) return; S.likeAll = '준비 중…'; drawComments(); let r = null; try { r = await send({ type: 'likeAll' }); } catch (e) { r = { ok: false, error: String(e) }; } S.likeAll = ''; await load(); drawComments(); if (!r) { needReload(); return; } toast(r.ok ? (r.done ? `하트 ${r.done}개를 눌렀어요${r.fail ? ` (${r.fail}개 실패)` : ''}` : '새로 누를 하트가 없어요') : (r.error || '하트를 누르지 못했어요')); return; }
@@ -694,7 +702,7 @@
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render());
 
   if (hasChrome) {
-    chrome.storage.onChanged.addListener(async (ch, area) => { if (area !== 'local') return; const wait = HOLD - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); await load(); if (Object.keys(ch).every(k => k === 'cmtSugg')) { if (UI.page === 'comments' && !CM().open && !CM().aiAll) drawComments(); return; } if (ch.cmt && Object.keys(ch).length === 1) { drawNavCount(); const sig = cmtSig(); if (sig === LAST_SIG) return; LAST_SIG = sig; if (UI.page === 'comments' && !CM().open && !CM().checking && !(document.activeElement && document.activeElement.id === 'cq')) drawComments(); return; } if (ch.settings && !ch.snaps && !ch.ledger) { if (UI.page === 'records') drawSide(); else render(); return; } render(); refreshStatus(); });
+    chrome.storage.onChanged.addListener(async (ch, area) => { if (area !== 'local') return; const wait = HOLD - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); await load(); if (UI.page === 'comments' && Object.keys(ch).every(k => k === 'aiCfg')) return; if (Object.keys(ch).every(k => k === 'cmtSugg')) { if (UI.page === 'comments' && !CM().open && !CM().aiAll) drawComments(); return; } if (ch.cmt && Object.keys(ch).length === 1) { drawNavCount(); const sig = cmtSig(); if (sig === LAST_SIG) return; LAST_SIG = sig; if (UI.page === 'comments' && !CM().open && !CM().checking && !(document.activeElement && document.activeElement.id === 'cq')) drawComments(); return; } if (ch.settings && !ch.snaps && !ch.ledger) { if (UI.page === 'records') drawSide(); else render(); return; } render(); refreshStatus(); });
     if (chrome.runtime && chrome.runtime.onMessage) chrome.runtime.onMessage.addListener(m => { if (m.type === 'progress') { STATUS.run = m.run; drawSide(); } if (m.type === 'done') refreshStatus(); if (m.type === 'likeProgress' && UI.page === 'comments' && CM().likeAll && m.text) { CM().likeAll = m.text; const el = [...document.querySelectorAll('.cm-top .cm-spin')].find(x => x.textContent.startsWith('♥')); if (el) el.textContent = '♥ ' + m.text; } if (m.type === 'aiProgress' && UI.page === 'comments' && CM().aiAll) { if (m.text) { CM().aiAll = m.text; const el = document.querySelector('.cm-top .cm-spin'); if (el) el.textContent = '✨ ' + m.text; } } if (m.type === 'cmtProgress' && UI.page === 'comments' && CM().checking) { CM().prog = m.text; const b = document.querySelector('#cCheck span') || document.querySelector('#cCheck'); if (b && m.text) b.textContent = m.text; } if (m.type === 'grantProgress' && UI.page === 'revenue') { GRANT_PROG = m.text; const el = document.querySelector('#gFind'); if (el) { el.disabled = !!m.text; el.closest('.group-row').querySelector('.sub').textContent = m.text || '다 찾았어요'; } } });
   }
 

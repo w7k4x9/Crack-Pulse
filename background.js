@@ -490,7 +490,7 @@ async function aiSuggestAll() {
 }
 async function aiTest({ provider, model, key }) {
   try {
-    const r = await AI.call({ provider, model: { [provider]: model } }, key, { system: '반드시 JSON 하나로만 답해.', user: '연결 확인이야. {"summary":"확인","kind":"기타","reply":"연결됐어요!"} 그대로 답해 줘.' });
+    const r = await AI.call({ provider, model: { [provider]: model } }, key, { system: '아래 형식 그대로만 답해.\n요약: 확인\n종류: 기타\n===\n연결됐어요!', user: '연결 확인이야. 형식 그대로 답해 줘.' });
     return { ok: true, reply: r.reply };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
