@@ -1,5 +1,5 @@
 // 펄스 백그라운드 — 크랙 로그인 쿠키로 내 작품 통계를 받아 저장하고, 자동 스냅샷을 돌림.
-importScripts('lib/core.js', 'lib/update-check.js', 'lib/cmt-core.js');
+importScripts('lib/core.js', 'lib/update-check.js', 'lib/cmt-core.js', 'lib/ai.js');
 const H = self.HH;
 
 const API = 'https://crack-api.wrtn.ai/crack-api';
@@ -278,7 +278,7 @@ async function checkComments({ manual = false } = {}) {
         if (!cs.length || oldest <= known || oldest < floor) break;
         await sleep(250);
       } while (c && pages < (first ? 3 : 5));
-      wstate[w.sourceId] = { newest, name: w.name };
+      wstate[w.sourceId] = { newest, name: w.name, desc: String(w.simpleDescription || '').slice(0, 400) };
       await sleep(250);
     }
     // 3) 답글 수가 바뀐 스레드만 답글을 읽어서, 내가 답했는지·그 뒤에 또 달렸는지 확인
@@ -311,6 +311,7 @@ async function checkComments({ manual = false } = {}) {
     const fresh = first ? [] : Object.values(threads).filter(T => CK.needs(T) && T.lastOther > (prev.checkedAt || 0));
     const C = { checkedAt: now, seenAt: latest.seenAt || (first ? now - 86400000 : 0), works: wstate, threads, lastError: null };
     await set({ cmt: C });
+    { const sg = (await chrome.storage.local.get('cmtSugg')).cmtSugg; if (sg) { let ch = false; for (const id of Object.keys(sg)) if (!threads[id]) { delete sg[id]; ch = true; } if (ch) await chrome.storage.local.set({ cmtSugg: sg }); } }
     await cmtBadge(C);
     if (fresh.length) notifyComments(fresh).catch(() => {});
     const s = cmtCounts(C);
@@ -377,6 +378,54 @@ async function cmtAuto() {
   const C = await cmtGet(); if (Date.now() - (C.checkedAt || 0) < every * 60000 - 5 * 60000) return;
   if (RUN.busy || !(await getToken())) return;
   await checkComments();
+}
+
+// ---------- 추천 답글 (AI) ----------
+// aiCfg = { provider: 'claude'|'deepseek'|'', model: { claude, deepseek }, style }  ·  aiKeys = { claude, deepseek } (이 크롬에만)
+// cmtSugg = { [댓글 id]: { reply, summary, kind, at, basis } }  basis = 만들 때의 lastOther (새 말이 오면 다시 만듦)
+const AI = self.PulseAI;
+let AI_BUSY = false;
+async function aiConf() { const o = await chrome.storage.local.get(['aiCfg', 'aiKeys']); const cfg = Object.assign({ provider: '', model: {}, style: '' }, o.aiCfg || {}); return { cfg, key: (o.aiKeys || {})[cfg.provider] || '' }; }
+async function aiOne(C, T, opts = {}) {
+  const { cfg, key } = await aiConf();
+  if (!cfg.provider) throw new Error('설정에서 추천 답글 AI를 골라 주세요.');
+  if (!key) throw new Error('설정에 API 키를 넣어 주세요.');
+  const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 60000);
+  try { return await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style }, opts)), ac.signal); }
+  catch (e) { if (e.name === 'AbortError') throw new Error('AI 응답이 1분 넘게 없어서 멈췄어요.'); if (e instanceof TypeError) throw new Error('AI 서버에 연결하지 못했어요.'); throw e; }
+  finally { clearTimeout(to); }
+}
+async function saveSugg(id, r, basis) { const o = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}; o[id] = { reply: r.reply, summary: r.summary, kind: r.kind, at: Date.now(), basis }; await chrome.storage.local.set({ cmtSugg: o }); }
+async function aiSuggest({ id, hint, prev }) {
+  const C = await cmtGet(), T = C.threads[id]; if (!T) return { ok: false, error: '댓글을 찾지 못했어요.' };
+  try { const r = await aiOne(C, T, { hint, prev }); if (!r.reply) throw new Error('AI가 빈 답을 줬어요. 다시 눌러 주세요.'); await saveSugg(id, r, T.lastOther || 0); return Object.assign({ ok: true }, r); }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
+}
+// 답글 기다리는 댓글 전부 미리 초안 만들기 (이미 최신 초안이 있으면 건너뜀)
+async function aiSuggestAll() {
+  if (AI_BUSY) return { ok: false, error: '이미 만드는 중이에요.' };
+  AI_BUSY = true;
+  const keep = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
+  const tell = (text, done) => chrome.runtime.sendMessage({ type: 'aiProgress', text, done }).catch(() => {});
+  let made = 0, failed = 0, lastErr = '';
+  try {
+    const C = await cmtGet(), have = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {};
+    const todo = Object.values(C.threads).filter(T => CK.level(T) && !(have[T.id] && have[T.id].basis === (T.lastOther || 0)))
+      .sort((a, b) => (CK.level(a) === 'reply' ? 0 : 1) - (CK.level(b) === 'reply' ? 0 : 1) || (b.lastOther || 0) - (a.lastOther || 0)).slice(0, 40);
+    for (let i = 0; i < todo.length; i++) {
+      tell(`추천 답글 ${i + 1}/${todo.length}`);
+      try { const r = await aiOne(C, todo[i]); if (r.reply) { await saveSugg(todo[i].id, r, todo[i].lastOther || 0); made++; tell('', todo[i].id); } }
+      catch (e) { failed++; lastErr = String(e.message || e); if (/키가 맞지|잔액|골라 주세요|넣어 주세요/.test(lastErr)) break; }
+      await sleep(300);
+    }
+    return { ok: !failed || made > 0, made, failed, total: todo.length, error: lastErr };
+  } finally { AI_BUSY = false; clearInterval(keep); tell(''); }
+}
+async function aiTest({ provider, model, key }) {
+  try {
+    const r = await AI.call({ provider, model: { [provider]: model } }, key, { system: '반드시 JSON 하나로만 답해.', user: '연결 확인이야. {"summary":"확인","kind":"기타","reply":"연결됐어요!"} 그대로 답해 줘.' });
+    return { ok: true, reply: r.reply };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
 
 // ---------- 스냅샷 받기 ----------
@@ -464,6 +513,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'updateStatus') return msg.force ? self.PulseUpdate.check({ force: true }) : self.PulseUpdate.status();
     if (msg.type === 'openUpdate') { await chrome.tabs.create({ url: chrome.runtime.getURL('update.html') }); return { ok: true }; }
     if (msg.type === 'checkComments') return checkComments({ manual: true });
+    if (msg.type === 'aiSuggest') return aiSuggest(msg);
+    if (msg.type === 'aiSuggestAll') return aiSuggestAll();
+    if (msg.type === 'aiStatus') return { busy: AI_BUSY };
+    if (msg.type === 'aiTest') return aiTest(msg);
     if (msg.type === 'cmtStatus') return { busy: CMT_BUSY };
     if (msg.type === 'replyComment') return replyComment(msg);
     if (msg.type === 'likeComment') return likeComment(msg);
