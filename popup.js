@@ -35,12 +35,14 @@
     const btn = run.busy ? '받는 중…' : L && L.hard ? `쉬는 중 (${Math.ceil(L.ms / 60000)}분)` : '스냅샷 받기';
     $('#pop').innerHTML = `<div class="hd"><img src="icons/32.png" width="20" height="20" alt=""><b>펄스</b><button class="st" id="login" title="크랙 열기"><span class="dot ${ST.loggedIn ? 'ok' : 'no'}"></span>${ST.loggedIn ? '크랙 로그인됨' : '로그인 필요'}</button></div>
       ${money}
-      ${(() => { const st = window.PulseCmtCore.stats(D.cmt); if (!D.cmt || !D.cmt.checkedAt) return ''; return `<button class="btn cmt-b" id="cmt"><span>${st.need ? `답글이 필요한 댓글 <b>${st.need}</b>개` : st.react ? `내 답글 뒤 반응 <b>${st.react}</b>개` : '답글 기다리는 댓글 없음'}</span>${st.fresh ? `<span class="nb">새 ${st.fresh}</span>` : ''}<span class="faint">›</span></button>`; })()}
-      ${UP && UP.available ? `<button class="btn" id="upd" style="width:100%;color:var(--accent)">새 버전 ${esc(UP.latest)} 업데이트</button>` : ''}
+      ${(() => { const st = window.PulseCmtCore.stats(D.cmt), rows = [];
+        if (D.cmt && D.cmt.checkedAt) rows.push(`<button class="mrow" id="cmt"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 5.2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v6.6a2 2 0 0 1-2 2H9.2l-3.7 3v-3a2 2 0 0 1-2-2z"/></svg><span class="grow">${st.need ? `답글이 필요한 댓글 ${st.need}개` : st.react ? `내 답글 뒤 반응 ${st.react}개` : '답글 기다리는 댓글 없음'}</span>${st.fresh ? `<span class="cnt">${st.fresh}</span>` : ''}</button>`);
+        if (UP && UP.available) rows.push(`<button class="mrow" id="upd"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v10M6 9l4 4 4-4M4 16h12"/></svg><span class="grow">새 버전 ${esc(UP.latest)} 업데이트</span></button>`);
+        return rows.length ? `<div class="group menu">${rows.join('')}</div>` : ''; })()}
       <div class="meta"><span>마지막 기록 ${ago(m.lastTaken || (last && last.t))}</span><span>자동 ${D.settings.auto ? '하루 ' + D.settings.auto + '번' : '꺼짐'}</span></div>
       ${run.busy ? `<div class="prog">${esc(run.text || '')}</div>` : ''}
       ${MSG ? `<div class="prog">${esc(MSG)}</div>` : m.lastError ? `<div class="err">${esc(m.lastError.text)}</div>` : ''}
-      <div class="acts"><button class="btn big" id="dash">대시보드</button><button class="btn big primary" id="snap" ${run.busy || (L && L.hard) ? 'disabled' : ''}>${btn}</button></div>`;
+      <div class="acts"><button class="btn" id="dash">대시보드 열기</button><button class="btn primary" id="snap" ${run.busy || (L && L.hard) ? 'disabled' : ''}>${btn}</button></div>`;
     $('#login').onclick = () => send({ type: 'openCrack' });
     $('#dash').onclick = () => { send({ type: 'openDashboard' }); window.close(); };
     $('#snap').onclick = snap;

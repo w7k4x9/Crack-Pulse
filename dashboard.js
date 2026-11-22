@@ -491,8 +491,9 @@
   }
 
   // ---------- 작품 상세 시트 ----------
-  function openSheet(key) { SHEET = key; drawSheet(); }
-  function closeSheet() { SHEET = null; $('#sheetBack').hidden = true; C.hideTip(); }
+  let SHEET_FROM = null;
+  function openSheet(key) { SHEET = key; SHEET_FROM = UI.page; C.hideTip(); render(); $('.main').scrollTop = 0; }
+  function closeSheet() { SHEET = null; C.hideTip(); render(); }
   function drawSheet() {
     const f = MODEL && MODEL.fams.find(x => x.key === SHEET); if (!f) { closeSheet(); return; }
     const k = UI.dMetric, M = MODEL, R = M.R, S = M.S;
@@ -502,15 +503,15 @@
     const links = !lm.length ? '' : split ? '<span class="sub small">크랙에서 보기</span> ' + lm.map(m => `<a class="link small" target="_blank" rel="noopener" href="${href(m)}">${m.adult ? '언세이프' : '세이프'}</a>`).join('<span class="faint small"> · </span>') : `<a class="link small" target="_blank" rel="noopener" href="${href(lm[0])}">크랙에서 보기</a>`;
     const tile = (lbl, v, s) => `<div class="tile"><div class="lbl">${lbl}</div><div class="v num">${v}</div><div class="s num">${s || ''}</div></div>`;
     const V = { public: '공개', private: '비공개', linkonly: '링크 공개' };
-    $('#sheet').innerHTML = `<div class="sheet-h"><div><h2>${esc(f.name)}</h2><div class="tags">${tagsOf(f)}<span style="margin-left:8px">${links}</span></div></div><button class="btn" id="shClose">닫기</button></div>
-      <div class="group tiles" style="margin-top:16px">${tile('총 대화', fmt(f.last.msg), `대화방 ${fmt(f.last.chat)} · 방당 ${f.rroom ? f.rroom.toFixed(1) : '–'}`)}${tile(`${H.PERIODS[UI.period].label} 대화 증가`, sfmt(f.inc), `하루 평균 ${sfmt(f.perDay)}`)}${tile('좋아요', fmt(f.last.like), `${H.PERIODS[UI.period].label} ${sfmt(f.dLike)}`)}${tile(`추정 수익 (${f.unit})`, f.rev > 0.5 ? '≈ ' + fmt(f.rev) : '–', f.revAll > 0.5 ? `장부 전체 ≈ ${fmt(f.revAll)}` : '')}</div>
+    $('#pageTitle').textContent = f.name;
+    $('#pageSub').innerHTML = `<span>${esc(periodSub())}</span>${tagsOf(f) ? `<span class="tags">${tagsOf(f)}</span>` : ''}<span>${links}</span>`;
+    $('#content').innerHTML = `
+      <div class="group tiles" style="margin-top:6px">${tile('총 대화', fmt(f.last.msg), `대화방 ${fmt(f.last.chat)} · 방당 ${f.rroom ? f.rroom.toFixed(1) : '–'}`)}${tile(`${H.PERIODS[UI.period].label} 대화 증가`, sfmt(f.inc), `하루 평균 ${sfmt(f.perDay)}`)}${tile('좋아요', fmt(f.last.like), `${H.PERIODS[UI.period].label} ${sfmt(f.dLike)}`)}${tile(`추정 수익 (${f.unit})`, f.rev > 0.5 ? '≈ ' + fmt(f.rev) : '–', f.revAll > 0.5 ? `장부 전체 ≈ ${fmt(f.revAll)}` : '')}</div>
       <div class="sec-h"><h2>추이</h2>${seg('dMetric', Object.entries(METRICS), k)}</div>
       <div class="group chart-panel"><div class="chart-top"><span style="display:flex;align-items:center;gap:12px">${seg('dview', [['day', '하루씩'], ['rate', '시간당']], UI.dview)}<span class="t">${UI.dview === 'rate' ? `기록 사이 시간당 ${METRICS[k]}` : `하루 ${METRICS[k]} 증가`}</span></span><span class="legend">${UI.dview === 'rate' ? '<span>두 버전 합계 · 칸 너비 = 기록 사이 시간</span>' : `${split ? `<span><span class="sw" style="background:var(--s-unsafe)"></span>언세이프</span><span><span class="sw" style="background:var(--s-safe)"></span>세이프</span>` : ''}<span><span class="hatch"></span>추정</span>`}</span></div><div class="chart" data-chart="sh-daily"></div></div>
       <div class="sec-h"><h2>누적 ${METRICS[k]}</h2></div>
       <div class="group chart-panel"><div class="chart" data-chart="sh-line"></div></div>
       ${split ? `<div class="sec-h"><h2>버전별</h2></div><div class="group table-wrap"><table class="tbl"><thead><tr><th class="l">버전</th><th class="l">상태</th><th>대화</th><th>좋아요</th><th>댓글</th><th>대화방</th><th>방당 대화</th><th>생성일</th></tr></thead><tbody>${f.members.map(m => `<tr style="cursor:default"><td class="l">${m.adult ? '언세이프' : '세이프'}</td><td class="l">${V[m.visibility] || m.visibility}</td><td class="num">${fmt(m.msg)}</td><td class="num">${fmt(m.like)}</td><td class="num">${fmt(m.comment)}</td><td class="num">${fmt(m.chat)}</td><td class="num">${m.chat ? (m.msg / m.chat).toFixed(1) : '–'}</td><td class="sub">${esc(m.created)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
-    $('#sheetBack').hidden = false;
-    $('#shClose').onclick = closeSheet;
     const mem = split ? f.members.slice().sort((a, b) => b.adult - a.adult) : [f];
     const layers = mem.map(m => ({ label: split ? (m.adult ? '언세이프' : '세이프') : METRICS[k], color: split ? COL(m.adult ? 'unsafe' : 'safe') : COL(k === 'msg' ? 'msg' : k), data: H.daily(H.workPoints(S, split ? [m.id] : f.ids, k), R.view, R.end) }));
     if (UI.dview === 'rate') C.steps(document.querySelector('[data-chart="sh-daily"]'), { pts: H.workPoints(S, f.ids, k), from: R.view, color: COL(k === 'msg' ? 'msg' : k), fmt: sfmt, height: 190 });
@@ -518,39 +519,42 @@
     C.line(document.querySelector('[data-chart="sh-line"]'), { series: [{ label: split ? `${METRICS[k]} (두 버전 합계)` : METRICS[k], color: COL(k === 'msg' ? 'msg' : k), pts: H.workPoints(S, f.ids, k).filter(p => p.t >= R.view - 1) }], fmt, height: 170, aria: `누적 ${METRICS[k]}` });
   }
 
-  // ---------- 대화상자 / 알림 ----------
-  function dialog(title, body, ok, single) {
+  // ---------- 대화상자 / 알림 (맥 시트·배너) ----------
+  // 툴바 아래로 내려오는 시트. buttons: [{ label, value, primary, danger, lead }] — Enter=기본 버튼, Esc=취소
+  function macSheet({ title, body = '', extra = '', buttons, onOpen, onKey }) {
     return new Promise(res => {
-      const back = document.createElement('div'); back.className = 'sheet-back';
-      back.innerHTML = `<div class="sheet" style="width:min(400px,100%);text-align:center;padding:22px 22px 16px" role="alertdialog"><img src="icons/128.png" width="54" height="54" alt="" style="border-radius:12px"><h2 style="font-size:15px;margin:10px 0 6px">${esc(title)}</h2><p class="sub" style="margin:0 0 18px;font-size:12.5px;line-height:1.55">${esc(body)}</p><div style="display:flex;gap:8px">${single ? '' : '<button class="btn big" style="flex:1" data-r="0">취소</button>'}<button class="btn primary big" style="flex:1" data-r="1">${esc(ok)}</button></div></div>`;
+      const back = document.createElement('div'); back.className = 'msheet-back';
+      back.innerHTML = `<div class="msheet" role="alertdialog" aria-modal="true" aria-label="${esc(title)}"><div class="msheet-b"><img src="icons/128.png" width="52" height="52" alt=""><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}${extra ? `<div class="extra">${extra}</div>` : ''}</div>
+        <div class="msheet-f">${buttons.map((b, i) => `<button class="btn${b.primary ? ' primary' : ''}${b.danger ? ' danger' : ''}${b.lead ? ' lead' : ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div></div>`;
       document.body.appendChild(back);
-      back.querySelector('[data-r="1"]').focus();
+      const def = buttons.findIndex(b => b.primary), cancel = buttons.findIndex(b => b.value === undefined || b.value === false);
       const done = v => { back.remove(); document.removeEventListener('keydown', kd, true); res(v); };
-      const kd = e => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+      const kd = e => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(cancel >= 0 ? buttons[cancel].value : undefined); return; }
+        if (onKey && onKey(e, done)) return;
+        if (e.key === 'Enter' && def >= 0 && !/TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); done(typeof buttons[def].value === 'function' ? buttons[def].value() : buttons[def].value); }
+      };
       document.addEventListener('keydown', kd, true);
-      back.onclick = e => { const b = e.target.closest('[data-r]'); if (b) done(b.dataset.r === '1'); };
+      back.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const v = buttons[+b.dataset.i].value; done(typeof v === 'function' ? v() : v); };
+      if (onOpen) onOpen(back, done); else { const d = back.querySelector('.btn.primary') || back.querySelector('.btn'); if (d) d.focus(); }
     });
   }
-  // 숫자 하나 입력받는 맥 스타일 시트. 취소 → undefined, 비우고 저장 → 0
+  function dialog(title, body, ok, single) {
+    return macSheet({ title, body, buttons: (single ? [] : [{ label: '취소', value: false }]).concat([{ label: ok, value: true, primary: true }]) });
+  }
+  // 숫자 하나 입력받는 시트. 취소 → undefined, 비우고 저장 → 0
   function askNumber(title, body, initial, unit) {
-    return new Promise(res => {
-      const back = document.createElement('div'); back.className = 'sheet-back';
-      back.innerHTML = `<div class="sheet" style="width:min(400px,100%);padding:22px 22px 16px" role="dialog"><h2 style="font-size:15px;margin:0 0 6px;text-align:center">${esc(title)}</h2><p class="sub" style="margin:0 0 14px;font-size:12.5px;line-height:1.55;text-align:center">${esc(body)}</p>
-        <label class="numin"><input type="text" inputmode="numeric" value="${initial ? Math.round(initial).toLocaleString('ko-KR') : ''}" placeholder="예: 2,000,000" aria-label="${esc(title)}"><span>${esc(unit)}</span></label>
-        <div class="qpick">${[1.1, 1.2, 1.3].map(m => `<button class="btn" data-q="${m}">월말 예상의 ${Math.round(m * 100)}%</button>`).join('')}</div>
-        <div style="display:flex;gap:8px;margin-top:16px">${initial ? '<button class="btn big danger" style="flex:1" data-r="clear">목표 지우기</button>' : ''}<button class="btn big" style="flex:1" data-r="0">취소</button><button class="btn primary big" style="flex:1" data-r="1">저장</button></div></div>`;
-      document.body.appendChild(back);
-      const inp = back.querySelector('input'); inp.focus(); inp.select();
-      const val = () => +String(inp.value).replace(/[^\d]/g, '') || 0;
-      inp.oninput = () => { const v = val(); const pos = inp.value.length - inp.selectionStart; inp.value = v ? v.toLocaleString('ko-KR') : ''; const p2 = Math.max(0, inp.value.length - pos); inp.setSelectionRange(p2, p2); };
-      const done = v => { back.remove(); document.removeEventListener('keydown', kd, true); res(v); };
-      const kd = e => { if (e.key === 'Escape') { e.stopPropagation(); done(undefined); } if (e.key === 'Enter') { e.preventDefault(); done(val()); } };
-      document.addEventListener('keydown', kd, true);
-      back.onclick = e => {
-        const q = e.target.closest('[data-q]'); if (q) { const fc = MODEL.fcMoney; const base = (title.includes('캐시') ? MODEL.fcCash : fc); if (base) { const v = Math.round(base.value * +q.dataset.q / 10000) * 10000; inp.value = v.toLocaleString('ko-KR'); inp.focus(); } return; }
-        const b = e.target.closest('[data-r]'); if (!b) return;
-        done(b.dataset.r === '1' ? val() : b.dataset.r === 'clear' ? 0 : undefined);
-      };
+    let inp = null;
+    const val = () => +String(inp && inp.value || '').replace(/[^\d]/g, '') || 0;
+    return macSheet({ title, body,
+      extra: `<label class="numin"><input type="text" class="bare" inputmode="numeric" value="${initial ? Math.round(initial).toLocaleString('ko-KR') : ''}" placeholder="예: 2,000,000" aria-label="${esc(title)}"><span>${esc(unit)}</span></label>
+        <div class="qpick" style="justify-content:flex-start">${[1.1, 1.2, 1.3].map(m => `<button class="btn small" data-q="${m}">월말 예상의 ${Math.round(m * 100)}%</button>`).join('')}</div>`,
+      buttons: (initial ? [{ label: '목표 지우기', value: 0, danger: true, lead: true }] : []).concat([{ label: '취소', value: undefined }, { label: '저장', value: () => val(), primary: true }]),
+      onOpen: back => {
+        inp = back.querySelector('input'); inp.focus(); inp.select();
+        inp.oninput = () => { const v = val(); const pos = inp.value.length - inp.selectionStart; inp.value = v ? v.toLocaleString('ko-KR') : ''; const p2 = Math.max(0, inp.value.length - pos); inp.setSelectionRange(p2, p2); };
+        back.querySelectorAll('[data-q]').forEach(q => q.onclick = e => { e.stopPropagation(); const base = title.includes('캐시') ? MODEL.fcCash : MODEL.fcMoney; if (base) { inp.value = (Math.round(base.value * +q.dataset.q / 10000) * 10000).toLocaleString('ko-KR'); inp.focus(); } });
+      },
     });
   }
   async function setGoal(kind) {
@@ -562,7 +566,7 @@
     await chrome.storage.local.set({ settings: Object.assign({}, DATA.settings, { goals }) });
   }
   let toastT = null;
-  function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 4200); }
+  function toast(t) { const el = $('#toast'); el.innerHTML = `<img src="icons/32.png" alt=""><div><div class="bt">펄스</div><div class="bm">${esc(t)}</div></div>`; el.hidden = true; void el.offsetWidth; el.hidden = false; el.onclick = () => el.hidden = true; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 4500); }
 
   // ---------- 그리기 ----------
   const calCtx = () => ({ M: MODEL, UI, H, C, seg, COL, esc });
@@ -595,13 +599,14 @@
     $('#pageSub').textContent = empty ? '' : page === 'comments' ? window.PulseCmt.sub(cmtCtx()) : (page === 'records' || page === 'settings') ? '' : periodSub();
     $('#tbTools').innerHTML = tools(page);
     const tbs = $('#tbSnap'); if (tbs) tbs.onclick = snapshot;
+    if (SHEET && !empty) { $('#tbBack').hidden = false; $('#tbTools').innerHTML = periodSeg(); drawSheet(); drawSide(); return; }
+    $('#tbBack').hidden = true;
     $('#content').innerHTML = empty ? welcome() : PAGES[page][1]();
     if (page === 'calendar' && !empty) { $('#pageTitle').textContent = window.PulseCal.title(calCtx()); $('#pageSub').textContent = window.PulseCal.sub(calCtx()); }
     if (!empty) { if (page === 'revenue') drawHeroCharts(); if (page === 'overview') drawDaily(); if (page === 'revenue') drawRevenue(); }
     bindDrop();
     const q = $('#q'); if (q) q.oninput = () => { UI.q = q.value; $('#content').innerHTML = pageWorks(); };
     if (page === 'comments') { bindCmtInputs(); window.PulseCmt.fold(); LAST_SIG = cmtSig(); markSeen(); }
-    if (SHEET) drawSheet();
     drawSide();
   }
   function bindDrop() {
@@ -654,7 +659,7 @@
     if (UI.page === 'calendar' && MODEL && MODEL.S.length && t.closest('[data-cal],[data-day],[data-week]') && window.PulseCal.onClick(calCtx(), t)) { saveUI(); render(); return; }
     const fam = t.closest('[data-fam]');
     if (fam && !t.closest('a')) { openSheet(fam.dataset.fam); return; }
-    if (t.id === 'sheetBack') { closeSheet(); return; }
+    if (t.closest('#tbBack')) { closeSheet(); return; }
     if (t.id === 'openCrack' || t.id === 'wCrack') { send({ type: 'openCrack' }); return; }
     const gb = t.closest('[data-goal]'); if (gb) { setGoal(gb.dataset.goal); return; }
     if (t.id === 'pRefresh') { PAYOUT_BUSY = true; render(); const r = await send({ type: 'refreshPayout' }); PAYOUT_BUSY = false; await load(); render(); toast(r && r.ok ? `지급 정보를 가져왔어요 · 내역 ${r.count}건` : r && r.login ? '크랙에 로그인되어 있지 않아요' : `가져오지 못했어요${r && r.error ? ' (' + r.error + ')' : ''}`); return; }
@@ -691,11 +696,11 @@
     if (e.target.id === 'grp') { UI.group = e.target.checked; saveUI(); setTimeout(render, 220); }
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && SHEET) closeSheet();
+    if (e.key === 'Escape' && SHEET && !document.querySelector('.msheet-back')) closeSheet();
     if (UI.page === 'calendar' && !SHEET && MODEL && MODEL.S.length && !/INPUT|SELECT|TEXTAREA/.test((e.target.tagName || '')) && { ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1 }[e.key]) { e.preventDefault(); window.PulseCal.move(calCtx(), { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key]); render(); }
     if (e.key === 'Enter' && e.target.dataset && e.target.dataset.fam) openSheet(e.target.dataset.fam);
   });
-  window.addEventListener('hashchange', () => { UI.page = location.hash.slice(1) || 'overview'; if (UI.page === 'comments') { CM().seenView = null; CM().kept.clear(); } SHEET = null; $('#sheetBack').hidden = true; render(); $('.main').scrollTop = 0; });
+  window.addEventListener('hashchange', () => { UI.page = location.hash.slice(1) || 'overview'; if (UI.page === 'comments') { CM().seenView = null; CM().kept.clear(); } SHEET = null; render(); $('.main').scrollTop = 0; });
   $('.main').addEventListener('scroll', () => $('.toolbar').classList.toggle('scrolled', $('.main').scrollTop > 4));
   let rz = null; new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(() => { if (!MODEL || !MODEL.R) return; if (UI.page === 'revenue') drawHeroCharts(); if (UI.page === 'overview') drawDaily(); if (UI.page === 'revenue') drawRevenue(); if (SHEET) drawSheet(); }, 120); }).observe($('#content'));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') markSeen(); });
