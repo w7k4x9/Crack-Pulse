@@ -205,7 +205,7 @@ async function crackSend(method, url, token, body) {
   } catch (e) { if (e.blocked) throw e; throw new Error(e.name === 'AbortError' ? '응답 시간 초과' : '네트워크 오류'); }
   finally { clearTimeout(to); }
 }
-const cmtBase = (type, sid) => `${API}/${type === 'character' ? 'characters' : 'stories'}/${sid}/comments`;
+const cmtBase = (type, sid) => `${API}/${type === 'character' ? 'characters' : type === 'feed' ? 'feeds' : 'stories'}/${sid}/comments`;
 const mineOf = c => !!(c.isOwner || c.isCreator);
 const clip = s => String(s || '').slice(0, 1200);
 const imgOf = w => (w && w.profileImage && (w.profileImage.w200 || w.profileImage.origin)) || '';
@@ -246,6 +246,16 @@ async function checkComments({ manual = false } = {}) {
       await sleep(300);
     }
     const W = works.filter(w => w.sourceId && w.visibility !== 'private');
+    // 피드 글도 댓글을 받으니 같이 (최근 20개)
+    try {
+      const pr = await crackSend('GET', `${API}/profiles`, token); const me = pr.status === 200 && pr.json && pr.json.data;
+      if (me && me.userId) {
+        const fr = await crackSend('GET', `${API}/feeds?limit=20&sort=createdAt.desc&userId=${me.userId}`, token);
+        const feeds = (fr.status === 200 && fr.json && fr.json.data && fr.json.data.feeds) || [];
+        for (const f of feeds) { const first = String(f.content || '').split('\n').map(x => x.replace(/^[#>*\s-]+/, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim()).find(Boolean) || '피드 글';
+          W.push({ sourceId: f._id, type: 'feed', name: '피드 · ' + first.slice(0, 30), isAdult: false, pid: me._id, simpleDescription: String(f.content || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').slice(0, 1500) }); }
+      }
+    } catch (e) { if (e.blocked) throw e; }
     const threads = prev.threads, wstate = prev.works, needReplies = [];
     const floor = now - CMT_WINDOW_DAYS * 86400000;
     // 2) 작품마다 최신 댓글부터. 이미 본 데까지만 (처음엔 30일치, 최대 몇 쪽)
@@ -264,7 +274,7 @@ async function checkComments({ manual = false } = {}) {
           const old = threads[x._id];
           if (!old && at < floor) continue; // 30일보다 오래된 댓글은 새로 담지 않음
           const T = Object.assign(old || { replies: [] }, {
-            id: x._id, sid: w.sourceId, type: w.type || 'story', work: w.name, adult: !!w.isAdult,
+            id: x._id, sid: w.sourceId, type: w.type || 'story', work: w.name, adult: !!w.isAdult, pid: w.pid || undefined,
             nick: (x.writer && x.writer.nickname) || '알 수 없음', img: imgOf(x.writer), mine: mineOf(x),
             text: clip(x.content), at: x.createdAt, likes: x.likeCount || 0, liked: !!x.isLiked,
             status: x.status, blind: !!x.isBlind,
@@ -278,7 +288,7 @@ async function checkComments({ manual = false } = {}) {
         if (!cs.length || oldest <= known || oldest < floor) break;
         await sleep(250);
       } while (c && pages < (first ? 3 : 5));
-      wstate[w.sourceId] = { newest, name: w.name, desc: String(w.simpleDescription || '').slice(0, 400) };
+      wstate[w.sourceId] = { newest, name: w.name, desc: String(w.simpleDescription || '').slice(0, w.type === 'feed' ? 1500 : 400) };
       await sleep(250);
     }
     // 3) 답글 수가 바뀐 스레드만 답글을 읽어서, 내가 답했는지·그 뒤에 또 달렸는지 확인
@@ -434,7 +444,7 @@ let AI_BUSY = false;
 async function aiConf() { const o = await chrome.storage.local.get(['aiCfg', 'aiKeys']); const cfg = Object.assign({ provider: '', model: {}, style: '' }, o.aiCfg || {}); return { cfg, key: (o.aiKeys || {})[cfg.provider] || '' }; }
 // 작품 설정: 작가 본인 작품이라 크랙 만들기 화면과 같은 주소로 읽음. 6시간 동안 기억 (workSet).
 async function workSettings(T, { fresh = false } = {}) {
-  if (T.type === 'character') return '';
+  if (T.type === 'character' || T.type === 'feed') return '';
   const o = (await chrome.storage.local.get('workSet')).workSet || {}, c = o[T.sid];
   if (c && !fresh && Date.now() - c.at < 6 * 3600000) return c.text;
   const token = await getToken(); if (!token) return c ? c.text : '';
