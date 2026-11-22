@@ -292,7 +292,7 @@ async function checkComments({ manual = false } = {}) {
         const r = await crackSend('GET', cmtBase(T.type, T.sid) + `?limit=50&parentId=${T.id}&sort=createdAt.asc` + (c ? '&cursor=' + encodeURIComponent(c) : ''), token);
         if (r.status !== 200) { ok = false; break; }
         const d = (r.json && r.json.data) || {};
-        (d.comments || []).filter(x => x.status !== 'deleted').forEach(x => rs.push({ id: x._id, nick: (x.writer && x.writer.nickname) || '', mine: mineOf(x), text: clip(x.content), at: x.createdAt }));
+        (d.comments || []).filter(x => x.status !== 'deleted').forEach(x => rs.push({ id: x._id, nick: (x.writer && x.writer.nickname) || '', mine: mineOf(x), text: clip(x.content), at: x.createdAt, liked: !!x.isLiked, likes: x.likeCount || 0 }));
         c = d.nextCursor; pages++; await sleep(200);
       } while (c && pages < 6);
       if (ok) { T.replies = rs; T.pend = false; recompute(T); } else { T.rc = -1; T.pend = true; } // 다음에 다시 읽게
@@ -307,6 +307,7 @@ async function checkComments({ manual = false } = {}) {
       if (L.done) T.done = Math.max(T.done || 0, L.done);
       if ((L.repliedAt || 0) > (T.repliedAt || 0)) { const ids = new Set(T.replies.map(r => r.id)); L.replies.forEach(r => { if (!ids.has(r.id)) T.replies.push(r); }); recompute(T); }
       if (L.likedAt && L.likedAt > (prev.checkedAt || 0)) { T.liked = L.liked; T.likes = L.likes; T.likedAt = L.likedAt; }
+      (L.replies || []).forEach(lr => { if (!lr.likedAt || lr.likedAt <= (prev.checkedAt || 0)) return; const tr = (T.replies || []).find(r => r.id === lr.id); if (tr) { tr.liked = lr.liked; tr.likes = lr.likes; tr.likedAt = lr.likedAt; } });
     }
     const fresh = first ? [] : Object.values(threads).filter(T => CK.needs(T) && T.lastOther > (prev.checkedAt || 0));
     const C = { checkedAt: now, seenAt: latest.seenAt || (first ? now - 86400000 : 0), works: wstate, threads, lastError: null };
@@ -314,6 +315,7 @@ async function checkComments({ manual = false } = {}) {
     { const sg = (await chrome.storage.local.get('cmtSugg')).cmtSugg; if (sg) { let ch = false; for (const id of Object.keys(sg)) if (!threads[id]) { delete sg[id]; ch = true; } if (ch) await chrome.storage.local.set({ cmtSugg: sg }); } }
     await cmtBadge(C);
     if (fresh.length) notifyComments(fresh).catch(() => {});
+    if (!first && (await settings()).autoLike) likeAll({ since: prev.checkedAt || 0 }).catch(() => {});
     const s = cmtCounts(C);
     return { ok: true, works: W.length, need: s.need, fresh: s.fresh, added: fresh.length };
   } catch (e) {
@@ -361,16 +363,60 @@ async function replyComment({ id, content }) {
     return { ok: true };
   } catch (e) { if (e.blocked) return { ok: false, error: '크랙이 잠깐 요청을 막았어요. 조금 뒤에 다시 해 주세요.' }; return { ok: false, error: String(e.message || e) }; }
 }
-async function likeComment({ id, on }) {
+async function likeComment({ id, rid, on }) {
   const token = await getToken(); if (!token) return { ok: false, login: true, error: '크랙에 로그인되어 있지 않아요.' };
   const C = await cmtGet(), T = C.threads[id]; if (!T) return { ok: false, error: '댓글을 찾지 못했어요.' };
   try {
-    const r = await crackSend(on ? 'POST' : 'DELETE', cmtBase(T.type, T.sid) + '/' + T.id + '/like', token);
-    if (r.status !== 200 && r.status !== 201 && r.status !== 204) return { ok: false, error: (r.json && r.json.message) || `응답 ${r.status}` };
+    const r = await crackSend(on ? 'POST' : 'DELETE', cmtBase(T.type, T.sid) + '/' + (rid || T.id) + '/like', token);
+    if (r.status === 429) return { ok: false, error: '크랙이 잠깐 요청을 막았어요. 조금 뒤에 다시 해 주세요.' };
+    if (r.status !== 200 && r.status !== 201 && r.status !== 204 && r.status !== 409) return { ok: false, error: (r.json && r.json.message) || `응답 ${r.status}` };
     const C2 = await cmtGet(), T2 = C2.threads[id];
-    if (T2) { if (T2.liked !== on) T2.likes = Math.max(0, (T2.likes || 0) + (on ? 1 : -1)); T2.liked = on; T2.likedAt = Date.now(); await set({ cmt: C2 }); }
+    const tgt = T2 && (rid ? (T2.replies || []).find(x => x.id === rid) : T2);
+    if (tgt) { if (tgt.liked !== on) tgt.likes = Math.max(0, (tgt.likes || 0) + (on ? 1 : -1)); tgt.liked = on; tgt.likedAt = Date.now(); await set({ cmt: C2 }); }
     return { ok: true };
-  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  } catch (e) { if (e.blocked) return { ok: false, error: '크랙이 잠깐 요청을 막았어요. 조금 뒤에 다시 해 주세요.' }; return { ok: false, error: String(e.message || e) }; }
+}
+// 아직 하트 안 누른 독자 댓글·답글에 전부 하트 (since가 있으면 그 뒤에 온 것만)
+let LIKE_BUSY = false;
+async function likeAll({ since = 0 } = {}) {
+  if (LIKE_BUSY) return { ok: false, error: '이미 누르는 중이에요.' };
+  const token = await getToken(); if (!token) return { ok: false, login: true, error: '크랙에 로그인되어 있지 않아요.' };
+  LIKE_BUSY = true;
+  const keep = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
+  const tell = text => chrome.runtime.sendMessage({ type: 'likeProgress', text }).catch(() => {});
+  let done = 0, fail = 0;
+  try {
+    const C = await cmtGet();
+    const threads = Object.values(C.threads).filter(T => T.status !== 'deleted' && !T.blind);
+    // 답글 하트 상태를 모르는 스레드(예전에 받은 것)는 답글을 한 번 다시 읽음
+    const unknown = threads.filter(T => (T.replies || []).some(r => !r.mine && r.liked === undefined && CK.ts(r.at) > since));
+    for (let i = 0; i < unknown.length; i++) {
+      tell(`하트 상태 확인 ${i + 1}/${unknown.length}`);
+      const T = unknown[i];
+      try { const r = await crackSend('GET', cmtBase(T.type, T.sid) + `?limit=50&parentId=${T.id}&sort=createdAt.asc`, token);
+        if (r.status === 200) { const m = new Map(((r.json.data || {}).comments || []).map(x => [x._id, x])); (T.replies || []).forEach(rp => { const x = m.get(rp.id); if (x) { rp.liked = !!x.isLiked; rp.likes = x.likeCount || 0; } }); } } catch (e) { if (e.blocked) break; }
+      await sleep(250);
+    }
+    const todo = [];
+    for (const T of threads) {
+      if (!T.mine && !T.liked && CK.ts(T.at) > since) todo.push({ T, item: T, path: T.id });
+      (T.replies || []).forEach(r => { if (!r.mine && r.liked === false && CK.ts(r.at) > since) todo.push({ T, item: r, path: r.id }); });
+    }
+    for (let i = 0; i < todo.length; i++) {
+      tell(`하트 누르는 중 ${i + 1}/${todo.length}`);
+      const { T, item, path } = todo[i];
+      try { const r = await crackSend('POST', cmtBase(T.type, T.sid) + '/' + path + '/like', token);
+        if (r.status === 200 || r.status === 201 || r.status === 204 || r.status === 409) { item.liked = true; item.likes = (item.likes || 0) + (r.status === 409 ? 0 : 1); item.likedAt = Date.now(); done++; } else fail++; }
+      catch (e) { fail++; if (e.blocked) break; }
+      await sleep(350);
+    }
+    // 저장: 그사이 바뀐 것 위에 하트만 덮어씀
+    const C2 = await cmtGet();
+    for (const T of threads) { const T2 = C2.threads[T.id]; if (!T2) continue; if (T.likedAt) { T2.liked = T.liked; T2.likes = T.likes; T2.likedAt = T.likedAt; }
+      (T.replies || []).forEach(r => { const r2 = (T2.replies || []).find(x => x.id === r.id); if (r2 && r.liked !== undefined) { r2.liked = r.liked; r2.likes = r.likes; if (r.likedAt) r2.likedAt = r.likedAt; } }); }
+    await set({ cmt: C2 });
+    return { ok: true, done, fail };
+  } finally { LIKE_BUSY = false; clearInterval(keep); tell(''); }
 }
 async function cmtPatch(fn) { const C = await cmtGet(); fn(C); await set({ cmt: C }); await cmtBadge(C); return { ok: true, stats: cmtCounts(C) }; }
 async function cmtAuto() {
@@ -386,12 +432,29 @@ async function cmtAuto() {
 const AI = self.PulseAI;
 let AI_BUSY = false;
 async function aiConf() { const o = await chrome.storage.local.get(['aiCfg', 'aiKeys']); const cfg = Object.assign({ provider: '', model: {}, style: '' }, o.aiCfg || {}); return { cfg, key: (o.aiKeys || {})[cfg.provider] || '' }; }
+// 작품 설정: 작가 본인 작품이라 크랙 만들기 화면과 같은 주소로 읽음. 6시간 동안 기억 (workSet).
+async function workSettings(T, { fresh = false } = {}) {
+  if (T.type === 'character') return '';
+  const o = (await chrome.storage.local.get('workSet')).workSet || {}, c = o[T.sid];
+  if (c && !fresh && Date.now() - c.at < 6 * 3600000) return c.text;
+  const token = await getToken(); if (!token) return c ? c.text : '';
+  try {
+    const r = await crackSend('GET', `${API}/stories/me/${T.sid}`, token);
+    if (r.status !== 200 || !r.json || !r.json.data) return c ? c.text : '';
+    const d = r.json.data;
+    try { const pr = await crackSend('GET', `${API}/stories/${T.sid}/comments/pinned`, token); const pc = pr.status === 200 && pr.json && pr.json.data; if (pc && pc.content) d.pinnedComment = pc.content; } catch (e) {}
+    const text = AI.settingsText(d);
+    o[T.sid] = { at: Date.now(), text, name: T.work }; await chrome.storage.local.set({ workSet: o });
+    return text;
+  } catch (e) { return c ? c.text : ''; }
+}
 async function aiOne(C, T, opts = {}) {
   const { cfg, key } = await aiConf();
   if (!cfg.provider) throw new Error('설정에서 추천 답글 AI를 골라 주세요.');
   if (!key) throw new Error('설정에 API 키를 넣어 주세요.');
   const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 60000);
-  try { return await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style }, opts)), ac.signal); }
+  const settings = cfg.useSettings === false ? '' : await workSettings(T);
+  try { const r = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings }, opts)), ac.signal); r.usedSettings = !!settings; return r; }
   catch (e) { if (e.name === 'AbortError') throw new Error('AI 응답이 1분 넘게 없어서 멈췄어요.'); if (e instanceof TypeError) throw new Error('AI 서버에 연결하지 못했어요.'); throw e; }
   finally { clearTimeout(to); }
 }
@@ -411,7 +474,8 @@ async function aiSuggestAll() {
   try {
     const C = await cmtGet(), have = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {};
     const todo = Object.values(C.threads).filter(T => CK.level(T) && !(have[T.id] && have[T.id].basis === (T.lastOther || 0)))
-      .sort((a, b) => (CK.level(a) === 'reply' ? 0 : 1) - (CK.level(b) === 'reply' ? 0 : 1) || (b.lastOther || 0) - (a.lastOther || 0)).slice(0, 40);
+      .sort((a, b) => (CK.level(a) === 'reply' ? 0 : 1) - (CK.level(b) === 'reply' ? 0 : 1) || (b.lastOther || 0) - (a.lastOther || 0)).slice(0, 40)
+      .sort((a, b) => a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0);
     for (let i = 0; i < todo.length; i++) {
       tell(`추천 답글 ${i + 1}/${todo.length}`);
       try { const r = await aiOne(C, todo[i]); if (r.reply) { await saveSugg(todo[i].id, r, todo[i].lastOther || 0); made++; tell('', todo[i].id); } }
@@ -520,6 +584,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'cmtStatus') return { busy: CMT_BUSY };
     if (msg.type === 'replyComment') return replyComment(msg);
     if (msg.type === 'likeComment') return likeComment(msg);
+    if (msg.type === 'likeAll') return likeAll();
     if (msg.type === 'cmtSeen') { const C = await cmtGet(); if (!cmtCounts(C).fresh) return { ok: true }; return cmtPatch(C => { C.seenAt = Math.max(C.seenAt || 0, msg.at || Date.now()); }); }
     if (msg.type === 'cmtDone') return cmtPatch(C => { const T = C.threads[msg.id]; if (T) T.done = msg.undo ? 0 : Date.now(); });
     if (msg.type === 'openComments') { await openComments(); return { ok: true }; }

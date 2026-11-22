@@ -364,3 +364,6 @@ a.kpi[href]:hover { background: var(--panel-2); }
 .cm-spin { animation: cmPulse 1.2s ease-in-out infinite; }
 @keyframes cmPulse { 50% { opacity: .45; } }
 .cm-style { font: inherit; font-size: 12.5px; width: 320px; padding: 6px 8px; border-radius: 6px; border: .5px solid var(--control-edge); background: var(--control); color: var(--label); resize: vertical; }
+.cm-rlike { border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--label-3); cursor: pointer; padding: 0 4px; margin-left: 2px; }
+.cm-rlike:hover { color: #ff2d55; }
+.cm-rlike.on { color: #ff2d55; }

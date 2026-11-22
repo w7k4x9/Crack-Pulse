@@ -143,15 +143,15 @@
     await chrome.storage.local.set({ reopen: 'comments' });
     chrome.runtime.reload();
   }
-  const HINTS = { short: '방금 쓴 초안을 같은 말투 그대로 더 짧게 줄여 줘 (한두 줄).', warm: '방금 쓴 초안을 같은 말투로 더 다정하고 신나게 바꿔 줘.', answer: '독자가 물어본 것에 더 자세히 답해 줘. 작가만 아는 사실은 【작가 확인: …】로 남겨.', again: '같은 말투로 새로 하나 더 써 줘. 방금 초안과 표현을 다르게.' };
+  const HINTS = { ooc: '독자의 상황에 맞춰, 독자가 바로 복사해 쓸 수 있는 OOC 문구나 유저노트 문구를 작품 설정에 맞게 만들어서 답글에 넣어 줘. 작가의 예전 답글처럼 "아래 내용을 유저노트에 넣어 보세요" 식으로 안내하고, 문구는 따로 줄을 나눠서 보여 줘.', short: '방금 쓴 초안을 같은 말투 그대로 더 짧게 줄여 줘 (한두 줄).', warm: '방금 쓴 초안을 같은 말투로 더 다정하고 신나게 바꿔 줘.', answer: '독자가 물어본 것에 더 자세히 답해 줘. 작가만 아는 사실은 【작가 확인: …】로 남겨.', again: '같은 말투로 새로 하나 더 써 줘. 방금 초안과 표현을 다르게.' };
   async function askAI(id, hintKey = '') {
     const S = CM(); if (S.ai[id] && S.ai[id].busy) return;
     const prev = S.drafts[id] || '';
     const hint = hintKey ? HINTS[hintKey] : prev ? HINTS.again : '';
-    S.ai[id] = { busy: hintKey === 'short' ? '줄이는 중…' : hintKey ? '다시 쓰는 중…' : '추천 답글 쓰는 중…' }; drawComments();
+    S.ai[id] = { busy: hintKey === 'short' ? '줄이는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '작품 설정 읽고 답글 쓰는 중…' }; drawComments();
     let r = null; try { r = await send({ type: 'aiSuggest', id, hint, prev: hint ? prev : '' }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
     if (!r) { S.ai[id] = {}; drawComments(); needReload(); return; }
-    if (r.ok) { S.drafts[id] = r.reply; S.ai[id] = {}; DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0 }; }
+    if (r.ok) { S.drafts[id] = r.reply; S.ai[id] = { used: r.usedSettings }; DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0 }; }
     else S.ai[id] = { err: r.error };
     drawComments();
     const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta && S.open === id) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
@@ -455,8 +455,9 @@
       ${pv ? `<div class="group-row"><div class="grow">모델</div><select id="aiModel" class="cm-sel">${P[pv][1].map(([v, l]) => `<option value="${v}" ${(c.model[pv] || P[pv][1][0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
       <div class="group-row"><div class="grow">${P[pv][0]} API 키<div class="sub small">${key ? `저장돼 있어요 (…${esc(key.slice(-4))}). 바꾸려면 새 키를 넣어요.` : '키를 붙여 넣고 저장을 눌러요.'} 키는 이 크롬에만 저장돼요.</div></div><input type="password" id="aiKey" class="cm-sel" style="width:220px" placeholder="${pv === 'claude' ? 'sk-ant-…' : 'sk-…'}" autocomplete="off"><button class="btn" id="aiKeySave">저장</button><button class="btn" id="aiTest" ${key ? '' : 'disabled'}>연결 확인</button></div>
       <div class="group-row" id="aiTestRow" hidden><span class="small" id="aiTestMsg"></span></div>` : ''}
+      <div class="group-row"><div class="grow">작품 설정 참고하기<div class="sub small">답글을 쓸 때 그 작품의 스토리 설정, 시작 설정, 키워드북, 단축어를 읽어서 설정 질문에 정확히 답하고 OOC도 설정에 맞게 짜요. 반전·엔딩은 독자가 묻지 않으면 밝히지 않아요.</div></div><input type="checkbox" class="switch" id="aiUseSet" ${c.useSettings === false ? '' : 'checked'}></div>
       <div class="group-row" style="align-items:flex-start"><div class="grow">말투 메모 <span class="faint small">(선택)</span><div class="sub small">따로 바라는 게 있으면 적어요. 예: "닉네임은 앞 두 글자로 줄여 불러요", "^////^를 자주 써요". 안 적어도 지난 답글에서 배워요.</div></div><textarea id="aiStyle" rows="2" class="cm-style" placeholder="비워 둬도 돼요">${esc(c.style || '')}</textarea></div></div>
-      <p class="note">추천 답글을 만들 때 그 댓글 대화와 작가님이 예전에 단 답글 몇 개가 고른 AI 회사로 보내져요. 요금은 작가님 API 계정에서 나가요. 댓글 하나에 Sonnet은 대략 10원 안팎, Haiku와 DeepSeek는 1~2원 정도예요.</p>`;
+      <p class="note">추천 답글을 만들 때 그 댓글 대화, 작가님이 예전에 단 답글 몇 개, (켜 두면) 그 작품 설정이 고른 AI 회사로 보내져요. 요금은 작가님 API 계정에서 나가요. 작품 설정까지 읽으면 Sonnet은 같은 작품 첫 답글이 60원 안팎, 이어지는 답글은 설정을 재사용해서 15원 안팎이에요. Haiku와 DeepSeek는 그 몇 분의 1이에요.</p>`;
   }
   async function saveAI(patch, keys) {
     if (patch) await chrome.storage.local.set({ aiCfg: Object.assign({}, DATA.aiCfg, patch) });
@@ -471,6 +472,7 @@
       <p class="note">비공식 API를 써서, 몇 분마다 받으면 크랙이 요청을 막을 수 있어요. 그래서 하루 3번까지만 고를 수 있고, 막히면 3시간 동안 쉬어요.</p>
       <div class="sec-h"><h2>댓글</h2></div>
       <div class="group"><div class="group-row"><div class="grow">새 댓글 확인<div class="sub small">공개·링크 공개 작품의 새 댓글과 답글을 확인해요. 작품마다 최신 댓글만 읽어서 가벼워요.</div></div>${seg('cmtEvery', [[0, '끄기'], [30, '30분'], [60, '1시간'], [180, '3시간']], s.cmtEvery == null ? 60 : s.cmtEvery)}</div>
+      <div class="group-row"><div class="grow">새 댓글에 하트 자동으로 누르기<div class="sub small">새로 확인한 독자 댓글과 답글에 하트를 알아서 눌러요. 내 댓글에는 누르지 않아요.</div></div><input type="checkbox" class="switch" id="autoLike" ${s.autoLike ? 'checked' : ''}></div>
       <div class="group-row"><div class="grow">알림 띄우기<div class="sub small">답글 기다리는 새 댓글이 오면 컴퓨터 알림을 띄워요. 누르면 댓글 화면이 열려요.</div></div><input type="checkbox" class="switch" id="cmtNotify" ${s.cmtNotify === false ? '' : 'checked'}></div></div>
       ${aiSettings()}
       <div class="sec-h"><h2>화면</h2></div>
@@ -627,6 +629,8 @@
       if ((id = g('csend'))) { sendReply(id); return; }
       if ((id = g('cai'))) { askAI(id, t.closest('[data-cai]').dataset.hint); return; }
       if (t.closest('#cAiAll')) { askAIAll(); return; }
+      if (t.closest('#cLikeAll')) { if (S.likeAll) return; S.likeAll = '준비 중…'; drawComments(); let r = null; try { r = await send({ type: 'likeAll' }); } catch (e) { r = { ok: false, error: String(e) }; } S.likeAll = ''; await load(); drawComments(); if (!r) { needReload(); return; } toast(r.ok ? (r.done ? `하트 ${r.done}개를 눌렀어요${r.fail ? ` (${r.fail}개 실패)` : ''}` : '새로 누를 하트가 없어요') : (r.error || '하트를 누르지 못했어요')); return; }
+      { const rl = t.closest('[data-rlike]'); if (rl) { const tid = rl.dataset.rlike, rid = rl.dataset.rid, T = DATA.cmt.threads[tid], R = T && (T.replies || []).find(x => x.id === rid); if (!R) return; S.busy[rid] = 1; drawComments(); const r = await send({ type: 'likeComment', id: tid, rid, on: !R.liked }); S.busy[rid] = 0; await load(); drawComments(); if (!r || !r.ok) toast((r && r.error) || '좋아요를 바꾸지 못했어요'); return; } }
       if (t.closest('[data-goset]')) { location.hash = '#settings'; return; }
       if ((id = g('cmore'))) { S.open = 'all:' + id; drawComments(); return; }
       if ((id = g('cdone'))) { S.kept.set(id, window.PulseCmtCore.level(DATA.cmt.threads[id]) || 'reply'); await send({ type: 'cmtDone', id }); await load(); drawComments(); toast('목록에서 뺐어요. 새 답글이 달리면 다시 나와요'); return; }
@@ -670,6 +674,8 @@
     const p = e.target.dataset && e.target.dataset.pick;
     if (p) { if (e.target.checked) PICK.add(p); else PICK.delete(p); const b = $('#delSel'); if (b) { b.disabled = !PICK.size; b.textContent = '선택한 기록 지우기' + (PICK.size ? ` (${PICK.size})` : ''); } return; }
     if (e.target.id === 'aiModel') { saveAI({ model: Object.assign({}, DATA.aiCfg.model, { [DATA.aiCfg.provider]: e.target.value }) }); return; }
+    if (e.target.id === 'autoLike') { chrome.storage.local.set({ settings: Object.assign({}, DATA.settings, { autoLike: e.target.checked }) }); toast(e.target.checked ? '새 댓글에 하트를 자동으로 눌러요' : '자동 하트를 껐어요'); return; }
+    if (e.target.id === 'aiUseSet') { saveAI({ useSettings: e.target.checked }); return; }
     if (e.target.id === 'aiStyle') { saveAI({ style: e.target.value.trim().slice(0, 600) }); toast('말투 메모를 저장했어요'); return; }
     if (e.target.id === 'cmtNotify') { chrome.storage.local.set({ settings: Object.assign({}, DATA.settings, { cmtNotify: e.target.checked }) }); return; }
     if (e.target.id === 'grp') { UI.group = e.target.checked; saveUI(); setTimeout(render, 220); }
@@ -687,7 +693,7 @@
 
   if (hasChrome) {
     chrome.storage.onChanged.addListener(async (ch, area) => { if (area !== 'local') return; const wait = HOLD - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); await load(); if (Object.keys(ch).every(k => k === 'cmtSugg')) { if (UI.page === 'comments' && !CM().open && !CM().aiAll) drawComments(); return; } if (ch.cmt && Object.keys(ch).length === 1) { drawNavCount(); const sig = cmtSig(); if (sig === LAST_SIG) return; LAST_SIG = sig; if (UI.page === 'comments' && !CM().open && !CM().checking && !(document.activeElement && document.activeElement.id === 'cq')) drawComments(); return; } if (ch.settings && !ch.snaps && !ch.ledger) { if (UI.page === 'records') drawSide(); else render(); return; } render(); refreshStatus(); });
-    if (chrome.runtime && chrome.runtime.onMessage) chrome.runtime.onMessage.addListener(m => { if (m.type === 'progress') { STATUS.run = m.run; drawSide(); } if (m.type === 'done') refreshStatus(); if (m.type === 'aiProgress' && UI.page === 'comments' && CM().aiAll) { if (m.text) { CM().aiAll = m.text; const el = document.querySelector('.cm-top .cm-spin'); if (el) el.textContent = '✨ ' + m.text; } } if (m.type === 'cmtProgress' && UI.page === 'comments' && CM().checking) { CM().prog = m.text; const b = document.querySelector('#cCheck span') || document.querySelector('#cCheck'); if (b && m.text) b.textContent = m.text; } if (m.type === 'grantProgress' && UI.page === 'revenue') { GRANT_PROG = m.text; const el = document.querySelector('#gFind'); if (el) { el.disabled = !!m.text; el.closest('.group-row').querySelector('.sub').textContent = m.text || '다 찾았어요'; } } });
+    if (chrome.runtime && chrome.runtime.onMessage) chrome.runtime.onMessage.addListener(m => { if (m.type === 'progress') { STATUS.run = m.run; drawSide(); } if (m.type === 'done') refreshStatus(); if (m.type === 'likeProgress' && UI.page === 'comments' && CM().likeAll && m.text) { CM().likeAll = m.text; const el = [...document.querySelectorAll('.cm-top .cm-spin')].find(x => x.textContent.startsWith('♥')); if (el) el.textContent = '♥ ' + m.text; } if (m.type === 'aiProgress' && UI.page === 'comments' && CM().aiAll) { if (m.text) { CM().aiAll = m.text; const el = document.querySelector('.cm-top .cm-spin'); if (el) el.textContent = '✨ ' + m.text; } } if (m.type === 'cmtProgress' && UI.page === 'comments' && CM().checking) { CM().prog = m.text; const b = document.querySelector('#cCheck span') || document.querySelector('#cCheck'); if (b && m.text) b.textContent = m.text; } if (m.type === 'grantProgress' && UI.page === 'revenue') { GRANT_PROG = m.text; const el = document.querySelector('#gFind'); if (el) { el.disabled = !!m.text; el.closest('.group-row').querySelector('.sub').textContent = m.text || '다 찾았어요'; } } });
   }
 
   (async function start() {
