@@ -207,7 +207,7 @@ async function crackSend(method, url, token, body) {
 }
 const cmtBase = (type, sid) => `${API}/${type === 'character' ? 'characters' : type === 'feed' ? 'feeds' : 'stories'}/${sid}/comments`;
 const mineOf = c => !!(c.isOwner || c.isCreator);
-const clip = s => String(s || '').slice(0, 1200);
+const clip = s => { s = String(s || ''); if (s.length > 1200) { let c = 1200; if (s.charCodeAt(c - 1) >= 0xD800 && s.charCodeAt(c - 1) <= 0xDBFF) c--; s = s.slice(0, c); } return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ''); };
 const imgOf = w => (w && w.profileImage && (w.profileImage.w200 || w.profileImage.origin)) || '';
 async function cmtGet() { return Object.assign({ threads: {}, works: {} }, (await get('cmt')).cmt || {}); }
 function cmtCounts(C) { return CK.stats(C); }
