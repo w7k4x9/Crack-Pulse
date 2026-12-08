@@ -206,7 +206,13 @@ async function crackSend(method, url, token, body) {
   finally { clearTimeout(to); }
 }
 const cmtBase = (type, sid) => `${API}/${type === 'character' ? 'characters' : type === 'feed' ? 'feeds' : 'stories'}/${sid}/comments`;
-const mineOf = c => !!(c.isOwner || c.isCreator);
+const mineOf = (c, me) => !!(
+  c && (c.isOwner || c.isCreator || (me && c.writer && (
+    (me._id && (c.writer._id === me._id || c.writer.profileId === me._id)) ||
+    (me.userId && c.writer.userId === me.userId) ||
+    (me.wrtnUid && c.writer.wrtnUid === me.wrtnUid)
+  )))
+);
 const clip = s => { s = String(s || ''); if (s.length > 1200) { let c = 1200; if (s.charCodeAt(c - 1) >= 0xD800 && s.charCodeAt(c - 1) <= 0xDBFF) c--; s = s.slice(0, c); } return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ''); };
 const imgOf = w => (w && w.profileImage && (w.profileImage.w200 || w.profileImage.origin)) || '';
 async function cmtGet() { return Object.assign({ threads: {}, works: {} }, (await get('cmt')).cmt || {}); }
@@ -246,9 +252,11 @@ async function checkComments({ manual = false } = {}) {
       await sleep(300);
     }
     const W = works.filter(w => w.sourceId && w.visibility !== 'private');
-    // 피드 글도 댓글을 받으니 같이 (최근 20개)
+    // 내 프로필(me) + 피드 글(최근 20개): 내 답글 판별(mineOf)에도 함께 씀
+    let me = null;
     try {
-      const pr = await crackSend('GET', `${API}/profiles`, token); const me = pr.status === 200 && pr.json && pr.json.data;
+      const pr = await crackSend('GET', `${API}/profiles`, token);
+      me = (pr.status === 200 && pr.json && pr.json.data) || null;
       if (me && me.userId) {
         const fr = await crackSend('GET', `${API}/feeds?limit=20&sort=createdAt.desc&userId=${me.userId}`, token);
         const feeds = (fr.status === 200 && fr.json && fr.json.data && fr.json.data.feeds) || [];
@@ -275,7 +283,7 @@ async function checkComments({ manual = false } = {}) {
           if (!old && at < floor) continue; // 30일보다 오래된 댓글은 새로 담지 않음
           const T = Object.assign(old || { replies: [] }, {
             id: x._id, sid: w.sourceId, type: w.type || 'story', work: w.name, adult: !!w.isAdult, pid: w.pid || undefined,
-            nick: (x.writer && x.writer.nickname) || '알 수 없음', img: imgOf(x.writer), mine: mineOf(x),
+            nick: (x.writer && x.writer.nickname) || '알 수 없음', img: imgOf(x.writer), mine: mineOf(x, me),
             text: clip(x.content), at: x.createdAt, likes: x.likeCount || 0, liked: !!x.isLiked,
             status: x.status, blind: !!x.isBlind,
           });
@@ -291,10 +299,15 @@ async function checkComments({ manual = false } = {}) {
       wstate[w.sourceId] = { newest, name: w.name, desc: String(w.simpleDescription || '').slice(0, w.type === 'feed' ? 1500 : 400) };
       await sleep(250);
     }
-    // 3) 답글 수가 바뀐 스레드만 답글을 읽어서, 내가 답했는지·그 뒤에 또 달렸는지 확인
+    // 3) 답글 수가 바뀐 스레드 + 아직 '답글 기다림'에 남아 있는 스레드도 다시 확인
+    // (크랙 사이트에서 직접 답글을 달았거나, 새 댓글에 밀려 1쪽 아래로 내려간 댓글도 처리됨으로 잡히게)
+    const queued = new Set(needReplies.map(T => T.id));
+    for (const T of Object.values(threads)) {
+      if (!queued.has(T.id) && CK.needs(T)) { queued.add(T.id); needReplies.push(T); }
+    }
     needReplies.sort((a, b) => CK.ts(b.at) - CK.ts(a.at));
     const LIMIT = first ? 250 : 120, todo = needReplies.slice(0, LIMIT);
-    needReplies.slice(LIMIT).forEach(T => { T.rc = -1; T.pend = true; }); // 다음 확인 때 마저 읽음 (그 전엔 목록에 안 띄움)
+    needReplies.slice(LIMIT).forEach(T => { if (!CK.needs(T)) { T.rc = -1; T.pend = true; } });
     for (let i = 0; i < todo.length; i++) {
       const T = todo[i]; tell(`답글 확인 중 ${i + 1}/${todo.length}`);
       const rs = []; let c = null, pages = 0, ok = true;
@@ -302,10 +315,10 @@ async function checkComments({ manual = false } = {}) {
         const r = await crackSend('GET', cmtBase(T.type, T.sid) + `?limit=50&parentId=${T.id}&sort=createdAt.asc` + (c ? '&cursor=' + encodeURIComponent(c) : ''), token);
         if (r.status !== 200) { ok = false; break; }
         const d = (r.json && r.json.data) || {};
-        (d.comments || []).filter(x => x.status !== 'deleted').forEach(x => rs.push({ id: x._id, nick: (x.writer && x.writer.nickname) || '', mine: mineOf(x), text: clip(x.content), at: x.createdAt, liked: !!x.isLiked, likes: x.likeCount || 0 }));
+        (d.comments || []).filter(x => x.status !== 'deleted').forEach(x => rs.push({ id: x._id, nick: (x.writer && x.writer.nickname) || '', mine: mineOf(x, me), text: clip(x.content), at: x.createdAt, liked: !!x.isLiked, likes: x.likeCount || 0 }));
         c = d.nextCursor; pages++; await sleep(200);
       } while (c && pages < 6);
-      if (ok) { T.replies = rs; T.pend = false; recompute(T); } else { T.rc = -1; T.pend = true; } // 다음에 다시 읽게
+      if (ok) { T.replies = rs; T.rc = rs.length; T.pend = false; recompute(T); } else { T.rc = -1; T.pend = true; } // 다음에 다시 읽게
     }
     // 4) 오래 조용한 스레드 지우기
     const cut = now - CMT_KEEP_DAYS * 86400000;
@@ -365,9 +378,10 @@ async function replyComment({ id, content }) {
     const r = await crackSend('POST', cmtBase(T.type, T.sid), token, { parentId: T.id, content });
     if (r.status === 401) return { ok: false, login: true, error: '크랙 로그인이 만료됐어요.' };
     if (r.status !== 200 && r.status !== 201) return { ok: false, error: (r.json && (r.json.message || (r.json.error && r.json.error.message))) || `답글을 달지 못했어요 (응답 ${r.status})` };
-    const d = (r.json && r.json.data) || {};
+    const raw = (r.json && r.json.data) || {}, d = raw.comment || raw;
     const C2 = await cmtGet(), T2 = C2.threads[id] || T;
-    T2.replies = (T2.replies || []).concat([{ id: d._id || 'local-' + Date.now(), nick: (d.writer && d.writer.nickname) || '나', mine: true, text: clip(content), at: d.createdAt || new Date().toISOString() }]);
+    const replyAt = d.createdAt && CK.ts(d.createdAt) >= (T2.lastOther || 0) ? d.createdAt : new Date(Math.max(Date.now(), (T2.lastOther || 0) + 1000)).toISOString();
+    T2.replies = (T2.replies || []).concat([{ id: d._id || 'local-' + Date.now(), nick: (d.writer && d.writer.nickname) || '나', mine: true, text: clip(content), at: replyAt }]);
     T2.rc = (T2.rc || 0) + 1; recompute(T2); C2.threads[id] = T2;
     await set({ cmt: C2 }); await cmtBadge(C2);
     return { ok: true };

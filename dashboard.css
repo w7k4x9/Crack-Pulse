@@ -320,6 +320,7 @@ a.kpi[href]:hover { background: var(--panel-2); }
 .cm-work { color: var(--label-2); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-work::before { content: "·"; margin-right: 6px; color: var(--label-3); }
 .cm-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.tag.ok { background: color-mix(in srgb, var(--up) 14%, transparent); color: var(--up); }
 .cm-t { margin-left: auto; font-size: 11.5px; }
 .cm-text { margin-top: 4px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .cm-reps { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; padding-left: 12px; border-left: 2px solid var(--sep); }
