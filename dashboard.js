@@ -195,11 +195,12 @@
     chrome.runtime.reload();
   }
   const HINTS = {
-    natural: '과한 감탄사·칭찬·상투적 인사를 덜어 내고, 같은 말투로 담백하고 자연스럽게 다듬어 줘.',
+    max: '공백 포함 800~950자 분량으로 꽉 채워 써 줘. 뜬구름 잡는 추상 칭찬이나 인사 반복은 빼고, 독자가 말한 장면·캐릭터 이야기랑 작품 설정 속 실제 디테일·성격 근거·플레이 팁을 작가 말투 그대로 촘촘하게 풀어 써 줘.',
+    natural: '과한 감탄사·추상적 칭찬·상투어를 덜어 내고, 내 실제 댓글 말투 그대로 자연스럽게 다듬어 줘.',
     ooc: '독자의 상황에 맞춰, 독자가 바로 복사해 쓸 수 있는 OOC 문구나 유저노트 문구를 작품 설정에 맞게 만들어서 답글에 넣어 줘. 작가의 예전 답글처럼 "아래 내용을 유저노트에 넣어 보세요" 식으로 안내하고, 문구는 따로 줄을 나눠서 보여 줘.',
     short: '방금 쓴 초안에서 군더더기를 빼고, 같은 말투로 1~2줄로 간결하게 줄여 줘.',
     warm: '과장된 감탄사나 상투어는 쓰지 말고, 같은 말투로 조금 더 부드럽고 따뜻하게 다듬어 줘.',
-    long: '같은 말투로 독자가 언급한 포인트에 작가 생각이나 뒷이야기를 자연스럽게 덧붙여 조금 더 길게 써 줘. 뻔한 감사·응원으로 늘리지 마.',
+    long: '공백 포함 600~800자 분량으로 독자가 언급한 포인트와 작품 설정 디테일을 구체적으로 풀어 써 줘. 뻔한 감사·응원으로 늘리지 마.',
     answer: '독자가 물어본 핵심에 더 정확하고 친절하게 답해 줘. 작가만 아는 사실은 【작가 확인: …】로 남겨.',
     again: '같은 말투로 완전히 다른 도입과 표현으로 새로 써 줘.',
   };
@@ -210,7 +211,7 @@
     const hint = custom ? `작가가 직접 한 요청: "${custom}"\n${prev ? '방금 쓴 초안을 이 요청대로 고쳐 줘. 요청에 없는 부분의 말투와 내용은 최대한 그대로 둬.' : '이 요청에 맞춰 답글을 써 줘.'}` : hintKey ? HINTS[hintKey] : prev ? HINTS.again : '';
     if (custom) { S.ask[id] = ''; const rec = [custom].concat((DATA.aiCfg.recent || []).filter(h => h !== custom)).slice(0, 5); DATA.aiCfg.recent = rec; DATA.ai.recent = rec; saveAI({ recent: rec }); }
     const seq = (S.req[id] = (S.req[id] || 0) + 1);
-    const busyText = custom ? '말씀대로 고치는 중…' : hintKey === 'natural' ? '담백하게 다듬는 중…' : hintKey === 'short' ? '줄이는 중…' : hintKey === 'long' ? '자세히 푸는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '초안 쓰는 중…';
+    const busyText = custom ? '말씀대로 고치는 중…' : hintKey === 'max' ? '800자+ 꽉 채워 쓰는 중…' : hintKey === 'natural' ? '말투 다듬는 중…' : hintKey === 'short' ? '줄이는 중…' : hintKey === 'long' ? '자세히 푸는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '내 말투로 초안 쓰는 중…';
     S.ai[id] = { busy: busyText }; patchCard(id);
     let r = null; try { r = await send({ type: 'aiSuggest', id, hint, prev: hint && prev ? prev : '' }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
     if (S.req[id] !== seq) return; // 취소됐거나 작가가 직접 입력을 시작함
@@ -531,7 +532,7 @@
       ${pv ? `<div class="group-row"><div class="grow">모델</div><select id="aiModel" class="cm-sel">${P[pv].models.map(([v, l]) => `<option value="${v}" ${(c.model[pv] || P[pv].models[0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
       <div class="group-row"><div class="grow">${P[pv].name} API 키<div class="sub small">${key ? `저장돼 있어요 (…${esc(key.slice(-4))}). 바꾸려면 새 키를 넣어요.` : '키를 붙여 넣고 저장을 눌러요.'} 키는 이 크롬에만 저장돼요.</div></div><input type="password" id="aiKey" class="cm-sel" style="width:220px" placeholder="${pv === 'claude' ? 'sk-ant-…' : 'sk-…'}" autocomplete="off"><button class="btn" id="aiKeySave">저장</button><button class="btn" id="aiTest" ${key ? '' : 'disabled'}>연결 확인</button></div>
       <div class="group-row" id="aiTestRow" hidden><span class="small" id="aiTestMsg"></span></div>` : ''}
-      <div class="group-row"><div class="grow">답글 길이<div class="sub small">「댓글에 맞추기」는 짧은 감상엔 1~2줄, 질문엔 답변 중심, 긴 후기엔 3~5줄로 호흡을 맞춰 써요.</div></div>${seg('aiLen', [['auto', '댓글에 맞추기'], ['short', '짧게'], ['normal', '예전 답글만큼'], ['long', '길게']], c.length || window.PulseCmtCore.DEFAULT_LEN)}</div>
+      <div class="group-row"><div class="grow">답글 길이<div class="sub small">「최대한 길게」는 800~950자 분량으로 설정·캐릭터 이야기를 꽉 채워 써요. 「예전 답글만큼」은 내 실제 평균 길이에 맞춰요.</div></div>${seg('aiLen', [['auto', '댓글에 맞추기'], ['short', '짧게'], ['normal', '예전 답글만큼'], ['long', '길게'], ['max', '최대한 길게']], c.length || window.PulseCmtCore.DEFAULT_LEN)}</div>
       <div class="group-row"><div class="grow">답글 열 때 자동으로 초안 쓰기<div class="sub small">꺼 두면 「답글」을 눌렀을 때 빈 칸으로 열리고, 필요할 때만 「추천 답글」을 눌러 쓸 수 있어요.</div></div><input type="checkbox" class="switch" id="aiAutoDraft" ${c.autoDraft === false ? '' : 'checked'}></div>
       <div class="group-row"><div class="grow">작품 설정 참고하기<div class="sub small">답글을 쓸 때 그 작품의 스토리 설정, 시작 설정, 키워드북, 단축어를 읽어서 설정 질문에 정확히 답하고 OOC도 설정에 맞게 짜요. 반전·엔딩은 독자가 묻지 않으면 밝히지 않아요.</div></div><input type="checkbox" class="switch" id="aiUseSet" ${c.useSettings === false ? '' : 'checked'}></div>
       <div class="group-row" style="align-items:flex-start"><div class="grow">말투 메모 <span class="faint small">(선택)</span><div class="sub small">따로 바라는 게 있으면 적어요. 예: "닉네임은 앞 두 글자로 줄여 불러요", "^////^를 자주 써요". 안 적어도 지난 답글에서 배워요.</div></div><textarea id="aiStyle" rows="2" class="cm-style" placeholder="비워 둬도 돼요">${esc(c.style || '')}</textarea></div></div>
@@ -697,7 +698,7 @@
     if (sb) {
       const name = sb.closest('[data-seg]').dataset.seg, v = sb.dataset.v;
       if (name === 'aiProv') { await saveAI({ provider: v }); return; }
-      if (name === 'aiLen') { await saveAI({ length: v }); toast(v === 'auto' ? '댓글 밀도에 맞춰 호흡을 조절해 써요' : v === 'long' ? '넉넉한 답글로 써요' : v === 'short' ? '짧은 답글로 써요' : '예전 답글 길이로 써요'); return; }
+      if (name === 'aiLen') { await saveAI({ length: v }); toast(v === 'max' ? '800~950자 분량으로 꽉 채워 써요' : v === 'auto' ? '댓글 밀도에 맞춰 호흡을 조절해 써요' : v === 'long' ? '600~800자 분량으로 넉넉하게 써요' : v === 'short' ? '짧은 답글로 써요' : '예전 답글 평균 길이에 맞춰 써요'); return; }
       if (name === 'cmtEvery') { await chrome.storage.local.set({ settings: Object.assign({}, DATA.settings, { cmtEvery: +v }) }); toast(+v ? `새 댓글을 ${+v >= 60 ? +v / 60 + '시간' : v + '분'}마다 확인해요` : '댓글 자동 확인을 껐어요'); return; }
       if (name === 'auto' || name === 'theme') { const s = Object.assign({}, DATA.settings, { [name]: name === 'auto' ? +v : v }); await chrome.storage.local.set({ settings: s }); if (name === 'theme') window.hhApplyTheme(v); if (name === 'auto' && +v) toast(`자동 스냅샷: 하루 ${v}번`); return; }
       if (name === 'calview' || name === 'calmetric') { UI.cal = UI.cal || {}; UI.cal[name === 'calview' ? 'view' : 'metric'] = v; saveUI(); render(); return; }

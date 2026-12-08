@@ -484,12 +484,18 @@ async function aiOne(C, T, opts = {}) {
     const sg = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {};
     avoid = Object.entries(sg).filter(([id, g]) => id !== T.id && g && g.reply && C.threads[id] && C.threads[id].sid === T.sid).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 3).map(([, g]) => g.reply);
   }
-  const run = () => AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: len, avoid }, opts)), ac.signal);
+  const p0 = AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: len, avoid }, opts));
+  const run = () => AI.call(cfg, key, p0, ac.signal);
   try {
     let r; try { r = await run(); } catch (e) { if (!e.empty || /거절|성인/.test(e.message)) throw e; r = await run(); }
-    // 끝이 잘렸으면 한 번 더: 900자 안으로 끝까지
+    // 최대한 길게(max) 요청인데 620자 미만으로 성의 없이 짧게 나왔으면 1회 구체적으로 보강
+    if (p0.effLen === 'max' && !r.cut && (r.reply || '').length < 620) {
+      const more = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: 'max', avoid }, opts, { prev: r.reply, hint: `방금 쓴 답글이 ${(r.reply || '').length}자밖에 안 돼. 뜬구름 잡는 추상 칭찬이나 인사 반복으로 늘리지 말고, 독자가 꺼낸 구체적 장면·캐릭터에 대한 수다와 작품 설정 속 실제 디테일·성격 근거·플레이 팁을 더 풀어서 작가 말투 그대로 공백 포함 800~950자로 다시 써 줘.` })), ac.signal).catch(() => null);
+      if (more && more.reply && more.reply.length > (r.reply || '').length && more.reply.length <= 1000) r = more;
+    }
+    // 끝이 잘렸으면 한 번 더: 950자 안으로 끝까지
     if (r.cut || (r.reply || '').length > 1000) {
-      const again = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: len, avoid }, opts, { hint: ((opts.hint || '') + '\n방금 답이 너무 길어서 끝이 잘렸어. 같은 내용을 900자 안으로 줄여서 마지막 인사까지 끝까지 써 줘.').trim() })), ac.signal).catch(() => null);
+      const again = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: len, avoid }, opts, { hint: ((opts.hint || '') + '\n방금 답이 1000자를 넘거나 끝이 잘렸어. 같은 내용을 공백 포함 900~950자 안으로 정리해서 끝까지 완결해 줘.').trim() })), ac.signal).catch(() => null);
       if (again && again.reply && !again.cut && again.reply.length <= 1000) r = again;
     }
     r.usedSettings = !!settings; return r;
