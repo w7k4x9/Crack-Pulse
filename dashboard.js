@@ -31,7 +31,7 @@
     DATA.payout = o.payout || null;
     DATA.cmt = o.cmt || null;
     DATA.aiCfg = Object.assign({ provider: '', model: {}, style: '' }, o.aiCfg || {}); DATA.aiKeys = o.aiKeys || {};
-    DATA.ai = { on: !!(DATA.aiCfg.provider && DATA.aiKeys[DATA.aiCfg.provider]), len: DATA.aiCfg.length || 'long', recent: DATA.aiCfg.recent || [] }; DATA.sugg = o.cmtSugg || {};
+    DATA.ai = { on: !!(DATA.aiCfg.provider && DATA.aiKeys[DATA.aiCfg.provider]), len: DATA.aiCfg.length || window.PulseCmtCore.DEFAULT_LEN, autoDraft: DATA.aiCfg.autoDraft !== false, recent: DATA.aiCfg.recent || [] }; DATA.sugg = o.cmtSugg || {};
     window.hhApplyTheme(DATA.settings.theme);
   }
   let UPD = null;
@@ -113,21 +113,68 @@
   // ---------- 댓글 ----------
   const CM = () => window.PulseCmt.S;
   const cmtCtx = () => ({ C: DATA.cmt, UI, seg, settings: DATA.settings, sugg: DATA.sugg, ai: DATA.ai });
-  let seenT = null, LAST_SIG = '';
+  let seenT = null, cqT = null, LAST_SIG = '';
+  const fitTa = ta => { if (!ta) return; ta.style.height = 'auto'; ta.style.height = Math.min(Math.max(ta.scrollHeight + 2, 64), 320) + 'px'; };
   // 보이는 내용이 바뀌었는지: 확인 시각, 스레드마다 답글 수·좋아요·넘기기·내 답글 (seenAt만 바뀐 건 무시)
   const cmtSig = () => { const C = DATA.cmt; if (!C) return ''; return C.checkedAt + '|' + Object.values(C.threads || {}).map(T => T.id + ':' + (T.replies || []).length + ':' + T.likes + ':' + (T.liked ? 1 : 0) + ':' + (T.done || 0) + ':' + (T.repliedAt || 0)).join(','); };
   // 새로 온 게 있을 때만 "여기까지 봤어요"를 저장 (없으면 저장하지 않아서 화면이 다시 그려지지 않음)
   function markSeen() { clearTimeout(seenT); seenT = setTimeout(() => { if (UI.page === 'comments' && document.visibilityState === 'visible' && DATA.cmt && DATA.cmt.checkedAt && window.PulseCmtCore.stats(DATA.cmt).fresh) send({ type: 'cmtSeen', at: Date.now() }); }, 1500); }
-  function drawComments() { if (UI.page !== 'comments') return; $('#content').innerHTML = window.PulseCmt.page(cmtCtx()); $('#tbTools').innerHTML = window.PulseCmt.tools(cmtCtx()); $('#pageSub').textContent = window.PulseCmt.sub(cmtCtx()); bindCmtInputs(); window.PulseCmt.fold(); drawNavCount(); LAST_SIG = cmtSig(); markSeen(); }
-  function bindCmtInputs() {
-    const q = $('#cq'); if (q) q.oninput = () => { UI.cq = q.value; $('#content').innerHTML = window.PulseCmt.page(cmtCtx()); bindCmtInputs(); window.PulseCmt.fold(); };
-    const w = $('#cWork'); if (w) w.onchange = () => { UI.cwork = w.value; saveUI(); drawComments(); };
-    document.querySelectorAll('[data-cask]').forEach(inp => {
+  function drawComments() {
+    if (UI.page !== 'comments') return;
+    const ctx = cmtCtx(), keepTools = document.activeElement && document.activeElement.id === 'cq';
+    $('#content').innerHTML = window.PulseCmt.page(ctx);
+    if (!keepTools) $('#tbTools').innerHTML = window.PulseCmt.tools(ctx);
+    $('#pageSub').textContent = window.PulseCmt.sub(ctx);
+    bindCmtInputs(); window.PulseCmt.fold(); drawNavCount(); LAST_SIG = cmtSig(); markSeen();
+  }
+  // 카드 한 개만 부분 교체 (스크롤·포커스·레이아웃 유지)
+  function patchCard(id) {
+    if (UI.page !== 'comments' || !id) return false;
+    const old = document.querySelector(`[data-cm="${CSS.escape(id)}"]`);
+    const T = DATA.cmt && DATA.cmt.threads && DATA.cmt.threads[id];
+    if (!old || !T) { drawComments(); return false; }
+    CM().ctx = cmtCtx();
+    const wrap = document.createElement('div');
+    wrap.innerHTML = window.PulseCmt.card(T, CM().seenView || 0);
+    const next = wrap.firstElementChild;
+    old.replaceWith(next);
+    bindCmtInputs(next); window.PulseCmt.fold(next);
+    return true;
+  }
+  function syncCmtCounts() {
+    if (UI.page !== 'comments' || !DATA.cmt) return;
+    const st = window.PulseCmtCore.stats(DATA.cmt);
+    const sum = $('.cm-sum');
+    if (sum) sum.innerHTML = `${st.need ? `<b class="num">${st.need}</b>개가 답글을 기다려요` : '<span class="up">✓</span> 답글 기다리는 댓글이 없어요'}${st.react ? ` · 내 답글 뒤 반응 ${st.react}개` : ''}${st.fresh ? ` · <span class="accent">새로 온 것 ${st.fresh}개</span>` : ''}`;
+    const nb = document.querySelector('[data-seg="cview"] button[data-v="need"]');
+    if (nb) nb.textContent = `답글 기다림${st.need ? ' ' + st.need : ''}`;
+  }
+  function bindCmtInputs(root = document) {
+    if (root === document) {
+      const q = $('#cq'); if (q) q.oninput = () => { UI.cq = q.value; clearTimeout(cqT); cqT = setTimeout(() => { if (UI.page !== 'comments') return; $('#content').innerHTML = window.PulseCmt.page(cmtCtx()); bindCmtInputs($('#content')); window.PulseCmt.fold($('#content')); }, 120); };
+    }
+    const w = root.querySelector('#cWork'); if (w) w.onchange = () => { UI.cwork = w.value; saveUI(); drawComments(); };
+    root.querySelectorAll('[data-cask]').forEach(inp => {
       inp.oninput = () => { CM().ask[inp.dataset.cask] = inp.value; };
       inp.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (inp.value.trim()) askAI(inp.dataset.cask, '', inp.value); } };
     });
-    document.querySelectorAll('[data-cdraft]').forEach(ta => {
-      ta.oninput = () => { CM().drafts[ta.dataset.cdraft] = ta.value; const c = document.querySelector(`[data-ccount="${ta.dataset.cdraft}"]`); if (c) c.textContent = ta.value.length; const w = document.querySelector(`[data-cph="${ta.dataset.cdraft}"]`); if (w) w.hidden = !/【[^】]*】/.test(ta.value); };
+    root.querySelectorAll('[data-cdraft]').forEach(ta => {
+      fitTa(ta);
+      ta.oninput = () => {
+        const id = ta.dataset.cdraft, S = CM();
+        S.drafts[id] = ta.value;
+        fitTa(ta);
+        // AI가 생성 중일 때 작가가 직접 쓰기 시작하면, 늦게 온 AI 답이 글을 덮어쓰지 않게 취소
+        if (S.ai[id] && S.ai[id].busy) {
+          S.req[id] = (S.req[id] || 0) + 1; S.ai[id] = {};
+          const bar = ta.closest('.cm-box') && ta.closest('.cm-box').querySelector('.cm-ai');
+          if (bar) bar.innerHTML = `<button class="btn small" data-cai="${esc(id)}" data-hint="">✨ 추천 답글</button>`;
+        }
+        const c = root.querySelector(`[data-ccount="${CSS.escape(id)}"]`) || document.querySelector(`[data-ccount="${CSS.escape(id)}"]`);
+        if (c) c.textContent = ta.value.length;
+        const w = root.querySelector(`[data-cph="${CSS.escape(id)}"]`) || document.querySelector(`[data-cph="${CSS.escape(id)}"]`);
+        if (w) { const has = /【[^】]*】/.test(ta.value); w.hidden = !has; const bar = w.closest('.cm-warn'); if (bar) bar.hidden = !has && !bar.querySelector('.down'); }
+      };
       ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendReply(ta.dataset.cdraft); } };
     });
   }
@@ -147,20 +194,35 @@
     await chrome.storage.local.set({ reopen: 'comments' });
     chrome.runtime.reload();
   }
-  const HINTS = { ooc: '독자의 상황에 맞춰, 독자가 바로 복사해 쓸 수 있는 OOC 문구나 유저노트 문구를 작품 설정에 맞게 만들어서 답글에 넣어 줘. 작가의 예전 답글처럼 "아래 내용을 유저노트에 넣어 보세요" 식으로 안내하고, 문구는 따로 줄을 나눠서 보여 줘.', short: '방금 쓴 초안을 같은 말투 그대로 더 짧게 줄여 줘 (한두 줄).', warm: '방금 쓴 초안을 같은 말투로 더 다정하고 신나게 바꿔 줘.', long: '방금 쓴 초안을 같은 말투로 더 길게 써 줘. 독자가 쓴 장면과 감정을 하나하나 짚으면서 더 깊이 공감해 줘.', answer: '독자가 물어본 것에 더 자세히 답해 줘. 작가만 아는 사실은 【작가 확인: …】로 남겨.', again: '같은 말투로 새로 하나 더 써 줘. 방금 초안과 표현을 다르게.' };
+  const HINTS = {
+    natural: '과한 감탄사·칭찬·상투적 인사를 덜어 내고, 같은 말투로 담백하고 자연스럽게 다듬어 줘.',
+    ooc: '독자의 상황에 맞춰, 독자가 바로 복사해 쓸 수 있는 OOC 문구나 유저노트 문구를 작품 설정에 맞게 만들어서 답글에 넣어 줘. 작가의 예전 답글처럼 "아래 내용을 유저노트에 넣어 보세요" 식으로 안내하고, 문구는 따로 줄을 나눠서 보여 줘.',
+    short: '방금 쓴 초안에서 군더더기를 빼고, 같은 말투로 1~2줄로 간결하게 줄여 줘.',
+    warm: '과장된 감탄사나 상투어는 쓰지 말고, 같은 말투로 조금 더 부드럽고 따뜻하게 다듬어 줘.',
+    long: '같은 말투로 독자가 언급한 포인트에 작가 생각이나 뒷이야기를 자연스럽게 덧붙여 조금 더 길게 써 줘. 뻔한 감사·응원으로 늘리지 마.',
+    answer: '독자가 물어본 핵심에 더 정확하고 친절하게 답해 줘. 작가만 아는 사실은 【작가 확인: …】로 남겨.',
+    again: '같은 말투로 완전히 다른 도입과 표현으로 새로 써 줘.',
+  };
   async function askAI(id, hintKey = '', custom = '') {
     const S = CM(); if (S.ai[id] && S.ai[id].busy) return;
     const prev = S.drafts[id] || '';
     custom = String(custom || '').trim();
     const hint = custom ? `작가가 직접 한 요청: "${custom}"\n${prev ? '방금 쓴 초안을 이 요청대로 고쳐 줘. 요청에 없는 부분의 말투와 내용은 최대한 그대로 둬.' : '이 요청에 맞춰 답글을 써 줘.'}` : hintKey ? HINTS[hintKey] : prev ? HINTS.again : '';
     if (custom) { S.ask[id] = ''; const rec = [custom].concat((DATA.aiCfg.recent || []).filter(h => h !== custom)).slice(0, 5); DATA.aiCfg.recent = rec; DATA.ai.recent = rec; saveAI({ recent: rec }); }
-    S.ai[id] = { busy: custom ? '말씀대로 고치는 중…' : hintKey === 'short' ? '줄이는 중…' : hintKey === 'long' ? '길게 늘이는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '작품 설정 읽고 답글 쓰는 중…' }; drawComments();
+    const seq = (S.req[id] = (S.req[id] || 0) + 1);
+    const busyText = custom ? '말씀대로 고치는 중…' : hintKey === 'natural' ? '담백하게 다듬는 중…' : hintKey === 'short' ? '줄이는 중…' : hintKey === 'long' ? '자세히 푸는 중…' : hintKey === 'ooc' ? '작품 설정 보고 OOC 짜는 중…' : hintKey ? '다시 쓰는 중…' : '초안 쓰는 중…';
+    S.ai[id] = { busy: busyText }; patchCard(id);
     let r = null; try { r = await send({ type: 'aiSuggest', id, hint, prev: hint && prev ? prev : '' }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
-    if (!r) { S.ai[id] = {}; drawComments(); needReload(); return; }
-    if (r.ok) { S.drafts[id] = r.reply; S.ai[id] = { used: r.usedSettings, err: r.cut ? '답 끝부분이 조금 잘렸어요. 끝만 다듬어 주세요.' : r.reply.length > 1000 ? `크랙 댓글은 1000자까지예요 (지금 ${r.reply.length}자). 조금 줄여 주세요.` : '' }; DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0, v: 2, len: DATA.ai.len }; }
-    else S.ai[id] = { err: r.error };
-    drawComments();
-    const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta && S.open === id) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    if (S.req[id] !== seq) return; // 취소됐거나 작가가 직접 입력을 시작함
+    if (!r) { S.ai[id] = {}; patchCard(id); needReload(); return; }
+    if (r.ok) {
+      if (prev.trim() && prev.trim() !== r.reply.trim()) { S.hist[id] = (S.hist[id] || []).concat([prev]).slice(-6); }
+      S.drafts[id] = r.reply;
+      S.ai[id] = { used: r.usedSettings, err: r.cut ? '답 끝부분이 조금 잘렸어요. 끝만 다듬어 주세요.' : r.reply.length > 1000 ? `크랙 댓글은 1000자까지예요 (지금 ${r.reply.length}자). 조금 줄여 주세요.` : '' };
+      DATA.sugg[id] = { reply: r.reply, summary: r.summary, kind: r.kind, basis: (DATA.cmt.threads[id] || {}).lastOther || 0, v: window.PulseCmtCore.SUGG_V, len: DATA.ai.len };
+    } else S.ai[id] = { err: r.error };
+    patchCard(id);
+    const ta = document.querySelector(`[data-cdraft="${CSS.escape(id)}"]`); if (ta && S.open === id) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
   }
   async function askAIAll() {
     const S = CM(); if (S.aiAll) return; S.aiAll = '준비 중…'; drawComments();
@@ -173,13 +235,13 @@
   async function sendReply(id) {
     const S = CM(), text = (S.drafts[id] || '').trim();
     if (!text || S.busy[id]) return;
-    if (/【[^】]*】/.test(text)) { S.err[id] = '【 】 안을 작가님이 채우거나 지운 뒤 등록해 주세요.'; drawComments(); const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta) { ta.focus(); const i = ta.value.indexOf('【'); ta.setSelectionRange(i, ta.value.indexOf('】', i) + 1); } return; }
-    S.busy[id] = 'send'; S.err[id] = ''; drawComments();
+    if (/【[^】]*】/.test(text)) { S.err[id] = '【 】 안을 작가님이 채우거나 지운 뒤 등록해 주세요.'; patchCard(id); const ta = document.querySelector(`[data-cdraft="${CSS.escape(id)}"]`); if (ta) { ta.focus(); const i = ta.value.indexOf('【'); ta.setSelectionRange(i, ta.value.indexOf('】', i) + 1); } return; }
+    S.busy[id] = 'send'; S.err[id] = ''; patchCard(id);
     let r = null; try { r = await send({ type: 'replyComment', id, content: text }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
     S.busy[id] = null;
-    if (!r) { drawComments(); needReload(); return; }
-    if (r && r.ok) { delete S.drafts[id]; S.open = null; S.kept.set(id, (window.PulseCmtCore.level(DATA.cmt.threads[id]) || 'reply')); await load(); drawComments(); toast('답글을 올렸어요'); }
-    else { S.err[id] = (r && r.error) || '답글을 올리지 못했어요'; drawComments(); const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta) ta.focus(); }
+    if (!r) { patchCard(id); needReload(); return; }
+    if (r && r.ok) { delete S.drafts[id]; delete S.hist[id]; S.open = null; S.kept.set(id, (window.PulseCmtCore.level(DATA.cmt.threads[id]) || 'reply')); await load(); patchCard(id); drawNavCount(); syncCmtCounts(); LAST_SIG = cmtSig(); toast('답글을 올렸어요'); }
+    else { S.err[id] = (r && r.error) || '답글을 올리지 못했어요'; patchCard(id); const ta = document.querySelector(`[data-cdraft="${CSS.escape(id)}"]`); if (ta) ta.focus(); }
   }
   async function snapshot() {
     if (!hasChrome) return;
@@ -350,10 +412,18 @@
       works: () => `<div class="group table-wrap"><table class="tbl plan"><thead><tr><th class="l">작품</th><th>하루 평균</th><th class="l">비중</th><th>이번 달 기록된 만큼${since ? `<span class="sub small"> (${since}~)</span>` : ''}</th><th>월말까지 더</th></tr></thead><tbody>${planRows(true, '원', 'money') + planRows(false, '캐시', 'cash') || '<tr><td class="l sub" colspan="5">아직 계산할 기록이 없어요</td></tr>'}</tbody></table></div><p class="note">최근 7일 하루 평균 추정 수익과, 그 속도로 월말까지 더 늘 몫이에요. 같은 종류 작품끼리는 대화 1천 개당 수익이 같게 계산돼요.</p>`,
       grant: () => grantSection().replace(/^<div class="sec-h">[\s\S]*?<\/div>/, ''),
       payout: () => payoutSection(),
-      history: () => `<div class="group table-wrap"><table class="tbl"><thead><tr><th class="l">달</th><th>정산 예상 현금</th><th>정산 예상 캐시</th><th>오리지널 지원금</th><th title="크랙이 보내 주는 값을 그대로 보여 줘요">월 슈퍼챗</th><th class="l">기준 기록</th></tr></thead><tbody>${months.map(m => { const gm = M.grant ? M.grant.list.filter(g => !g.off && g.month === m.month).length * M.grant.amount : 0; return `<tr style="cursor:default"><td class="l">${m.month.replace('-', '년 ')}월</td><td class="num">${fmt(m.money)}원</td><td class="num">${fmt(m.cash)}</td><td class="num">${gm ? (M.grant.included ? '' : '+') + fmt(gm) + '원' : '<span class="faint">–</span>'}</td><td class="num">${fmt(m.superChat)}</td><td class="l sub">${esc(m.id)}</td></tr>`; }).join('')}</tbody></table></div>
+      history: () => {
+        const gOf = m => M.grant ? M.grant.list.filter(g => !g.off && g.month === m.month).length * M.grant.amount : 0;
+        const tot = months.reduce((t, m) => ({ money: t.money + (m.money || 0), cash: t.cash + (m.cash || 0), grant: t.grant + gOf(m) }), { money: 0, cash: 0, grant: 0 });
+        const inc = M.grant && M.grant.included, all = inc ? tot.money : tot.money + tot.grant;
+        // 크랙의 월 슈퍼챗은 달이 바뀌어도 한동안 지난달 값 그대로 오기도 해서, 바로 전 달과 똑같으면 흐리게 표시
+        const scCell = (m, i) => { const older = months[i + 1]; if (m.superChat == null) return '<span class="faint">–</span>'; return older && older.superChat === m.superChat ? `<span class="faint" title="지난달과 똑같은 값이에요. 크랙이 아직 이번 달 값을 안 보내 준 것 같아요">${fmt(m.superChat)}</span>` : fmt(m.superChat); };
+        return `<div class="group table-wrap"><table class="tbl"><thead><tr><th class="l">달</th><th>정산 예상 현금</th><th>정산 예상 캐시</th><th>오리지널 지원금</th><th title="크랙이 보내 주는 값을 그대로 보여 줘요">월 슈퍼챗</th><th class="l">기준 기록</th></tr></thead><tbody>${months.map((m, i) => { const gm = gOf(m); return `<tr style="cursor:default"><td class="l">${m.month.replace('-', '년 ')}월</td><td class="num">${fmt(m.money)}원</td><td class="num">${fmt(m.cash)}</td><td class="num">${gm ? (inc ? '' : '+') + fmt(gm) + '원' : '<span class="faint">–</span>'}</td><td class="num">${scCell(m, i)}</td><td class="l sub">${esc(m.id)}</td></tr>`; }).join('')}${months.length ? `<tr class="sum"><td class="l"><b>합계</b> <span class="sub small">${months.length}달</span></td><td class="num"><b>${fmt(tot.money)}원</b></td><td class="num"><b>${fmt(tot.cash)}</b></td><td class="num"><b>${tot.grant ? (inc ? '' : '+') + fmt(tot.grant) + '원' : '–'}</b></td><td class="num"><span class="faint" title="크랙이 주는 월 슈퍼챗은 내 수익이 아니라 더하지 않아요">–</span></td><td class="l sub small">${tot.grant && !inc ? `현금+지원금 <b class="num" style="color:var(--label)">${fmt(all)}원</b>` : ''}</td></tr>` : ''}</tbody></table></div>
+      <p class="note">합계는 이번 달 예상 값까지 더한 거예요. 이번 달은 아직 늘어나는 중이라 월말까지 바뀌어요.${inc ? ' 지원금은 현금에 이미 들어가 있다고 설정해 두셔서 따로 더하지 않았어요.' : ''}</p>
       <div class="sec-h"><h2>구간 장부</h2><span class="sub">기록과 기록 사이에 늘어난 정산 예상 · ${E.length}구간</span></div>
       <div class="group table-wrap"><table class="tbl"><thead><tr><th class="l">구간</th><th>현금</th><th>캐시</th><th class="l">메모</th></tr></thead><tbody>${(UI.ledAll ? E : E.slice(0, 20)).map(e => `<tr style="cursor:default"><td class="l num">${esc(e.from)} → ${esc(e.to.slice(5))}</td><td class="num">${e.poolM == null ? '–' : sfmt(e.poolM) + '원'}</td><td class="num">${e.poolC == null ? '–' : sfmt(e.poolC)}</td><td class="l sub small">${e.cross ? '달이 바뀐 구간 · 지난달 말 증가분은 빠졌을 수 있어요' : e.poolM == null && e.poolC == null ? '정산 정보 없음' : ''}</td></tr>`).join('') || '<tr><td class="l sub" colspan="4">아직 구간이 없어요</td></tr>'}</tbody></table>${!UI.ledAll && E.length > 20 ? `<div class="group-row more"><button class="link" data-more="ledAll">이전 구간 ${E.length - 20}개 더 보기</button></div>` : ''}</div>
-      <p class="note">작품별 수익은 추정치예요. 두 기록 사이 계정 정산 증가분을 그 사이 작품별 대화 증가 비율로 나눠요. 현금은 오리지널 작품끼리, 캐시는 나머지 작품끼리 나눠요. 추가 기능 사용량이나 온리 가산은 반영되지 않아요.</p>`,
+      <p class="note">작품별 수익은 추정치예요. 두 기록 사이 계정 정산 증가분을 그 사이 작품별 대화 증가 비율로 나눠요. 현금은 오리지널 작품끼리, 캐시는 나머지 작품끼리 나눠요. 추가 기능 사용량이나 온리 가산은 반영되지 않아요.</p>`;
+      },
     };
     const tab = sections[UI.rtab] ? UI.rtab : 'month';
     return `<div class="subtabs">${seg('rtab', [['month', '이번 달'], ['works', '작품별'], ['grant', '지원금'], ['payout', '받을 돈'], ['history', '지난 기록']], tab)}</div>` + sections[tab]();
@@ -454,14 +524,15 @@
 
   // ---------- 페이지: 설정 ----------
   function aiSettings() {
-    const c = DATA.aiCfg, P = { claude: ['Claude', [['claude-sonnet-5-5', 'Sonnet 5.5 · 말투가 자연스러움'], ['claude-haiku-5-5', 'Haiku 5.5 · 아주 저렴함'], ['claude-opus-5-5', 'Opus 5.5 · 가장 꼼꼼함']]], deepseek: ['DeepSeek', [['deepseek-flash', 'Flash · 저렴함'], ['deepseek-v4-pro', 'V4 Pro']]] };
+    const c = DATA.aiCfg, P = window.PulseCmtCore.PROVIDERS;
     const pv = c.provider, key = pv && DATA.aiKeys[pv];
     return `<div class="sec-h"><h2>추천 답글 (AI)</h2></div>
       <div class="group"><div class="group-row"><div class="grow">AI<div class="sub small">댓글을 읽고, 작가님이 예전에 단 답글 말투로 초안을 써 줘요. 올리는 건 작가님이 「등록」을 눌렀을 때만이에요.</div></div>${seg('aiProv', [['', '끄기'], ['claude', 'Claude'], ['deepseek', 'DeepSeek']], pv)}</div>
-      ${pv ? `<div class="group-row"><div class="grow">모델</div><select id="aiModel" class="cm-sel">${P[pv][1].map(([v, l]) => `<option value="${v}" ${(c.model[pv] || P[pv][1][0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
-      <div class="group-row"><div class="grow">${P[pv][0]} API 키<div class="sub small">${key ? `저장돼 있어요 (…${esc(key.slice(-4))}). 바꾸려면 새 키를 넣어요.` : '키를 붙여 넣고 저장을 눌러요.'} 키는 이 크롬에만 저장돼요.</div></div><input type="password" id="aiKey" class="cm-sel" style="width:220px" placeholder="${pv === 'claude' ? 'sk-ant-…' : 'sk-…'}" autocomplete="off"><button class="btn" id="aiKeySave">저장</button><button class="btn" id="aiTest" ${key ? '' : 'disabled'}>연결 확인</button></div>
+      ${pv ? `<div class="group-row"><div class="grow">모델</div><select id="aiModel" class="cm-sel">${P[pv].models.map(([v, l]) => `<option value="${v}" ${(c.model[pv] || P[pv].models[0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+      <div class="group-row"><div class="grow">${P[pv].name} API 키<div class="sub small">${key ? `저장돼 있어요 (…${esc(key.slice(-4))}). 바꾸려면 새 키를 넣어요.` : '키를 붙여 넣고 저장을 눌러요.'} 키는 이 크롬에만 저장돼요.</div></div><input type="password" id="aiKey" class="cm-sel" style="width:220px" placeholder="${pv === 'claude' ? 'sk-ant-…' : 'sk-…'}" autocomplete="off"><button class="btn" id="aiKeySave">저장</button><button class="btn" id="aiTest" ${key ? '' : 'disabled'}>연결 확인</button></div>
       <div class="group-row" id="aiTestRow" hidden><span class="small" id="aiTestMsg"></span></div>` : ''}
-      <div class="group-row"><div class="grow">답글 길이<div class="sub small">「길게·공감」은 독자가 쓴 장면과 감정에 먼저 공감하고, 답하고, 고마움으로 마무리해요 (4~8줄).</div></div>${seg('aiLen', [['short', '짧게'], ['normal', '예전 답글만큼'], ['long', '길게·공감']], c.length || 'long')}</div>
+      <div class="group-row"><div class="grow">답글 길이<div class="sub small">「댓글에 맞추기」는 짧은 감상엔 1~2줄, 질문엔 답변 중심, 긴 후기엔 3~5줄로 호흡을 맞춰 써요.</div></div>${seg('aiLen', [['auto', '댓글에 맞추기'], ['short', '짧게'], ['normal', '예전 답글만큼'], ['long', '길게']], c.length || window.PulseCmtCore.DEFAULT_LEN)}</div>
+      <div class="group-row"><div class="grow">답글 열 때 자동으로 초안 쓰기<div class="sub small">꺼 두면 「답글」을 눌렀을 때 빈 칸으로 열리고, 필요할 때만 「추천 답글」을 눌러 쓸 수 있어요.</div></div><input type="checkbox" class="switch" id="aiAutoDraft" ${c.autoDraft === false ? '' : 'checked'}></div>
       <div class="group-row"><div class="grow">작품 설정 참고하기<div class="sub small">답글을 쓸 때 그 작품의 스토리 설정, 시작 설정, 키워드북, 단축어를 읽어서 설정 질문에 정확히 답하고 OOC도 설정에 맞게 짜요. 반전·엔딩은 독자가 묻지 않으면 밝히지 않아요.</div></div><input type="checkbox" class="switch" id="aiUseSet" ${c.useSettings === false ? '' : 'checked'}></div>
       <div class="group-row" style="align-items:flex-start"><div class="grow">말투 메모 <span class="faint small">(선택)</span><div class="sub small">따로 바라는 게 있으면 적어요. 예: "닉네임은 앞 두 글자로 줄여 불러요", "^////^를 자주 써요". 안 적어도 지난 답글에서 배워요.</div></div><textarea id="aiStyle" rows="2" class="cm-style" placeholder="비워 둬도 돼요">${esc(c.style || '')}</textarea></div></div>
       <p class="note">추천 답글을 만들 때 그 댓글 대화, 작가님이 예전에 단 답글 몇 개, (켜 두면) 그 작품 설정이 고른 AI 회사로 보내져요. 요금은 작가님 API 계정에서 나가요. 작품 설정까지 읽으면 Sonnet은 같은 작품 첫 답글이 60원 안팎, 이어지는 답글은 설정을 재사용해서 15원 안팎이에요. Haiku와 DeepSeek는 그 몇 분의 1이에요.</p>`;
@@ -626,7 +697,7 @@
     if (sb) {
       const name = sb.closest('[data-seg]').dataset.seg, v = sb.dataset.v;
       if (name === 'aiProv') { await saveAI({ provider: v }); return; }
-      if (name === 'aiLen') { await saveAI({ length: v }); toast(v === 'long' ? '길고 공감하는 답글로 써요' : v === 'short' ? '짧은 답글로 써요' : '예전 답글 길이로 써요'); return; }
+      if (name === 'aiLen') { await saveAI({ length: v }); toast(v === 'auto' ? '댓글 밀도에 맞춰 호흡을 조절해 써요' : v === 'long' ? '넉넉한 답글로 써요' : v === 'short' ? '짧은 답글로 써요' : '예전 답글 길이로 써요'); return; }
       if (name === 'cmtEvery') { await chrome.storage.local.set({ settings: Object.assign({}, DATA.settings, { cmtEvery: +v }) }); toast(+v ? `새 댓글을 ${+v >= 60 ? +v / 60 + '시간' : v + '분'}마다 확인해요` : '댓글 자동 확인을 껐어요'); return; }
       if (name === 'auto' || name === 'theme') { const s = Object.assign({}, DATA.settings, { [name]: name === 'auto' ? +v : v }); await chrome.storage.local.set({ settings: s }); if (name === 'theme') window.hhApplyTheme(v); if (name === 'auto' && +v) toast(`자동 스냅샷: 하루 ${v}번`); return; }
       if (name === 'calview' || name === 'calmetric') { UI.cal = UI.cal || {}; UI.cal[name === 'calview' ? 'view' : 'metric'] = v; saveUI(); render(); return; }
@@ -636,20 +707,31 @@
       const S = CM(), g = k => { const el = t.closest('[data-' + k + ']'); return el ? el.dataset[k.replace(/-([a-z])/g, (m, c) => c.toUpperCase())] : null; };
       if (t.closest('#cCheck')) { checkComments(); return; }
       let id;
-      if ((id = g('creply'))) { S.open = S.open === id ? null : id; S.err[id] = '';
-        if (S.open === id && !S.drafts[id]) { const T = DATA.cmt.threads[id], sg = DATA.sugg[id]; if (sg && T && sg.basis === (T.lastOther || 0) && sg.v === 2 && (sg.len || 'long') === DATA.ai.len) S.drafts[id] = sg.reply; else if (DATA.ai.on && T && window.PulseCmtCore.level(T)) { drawComments(); askAI(id); return; } }
-        drawComments(); const ta = document.querySelector(`[data-cdraft="${id}"]`); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
+      if ((id = g('creply'))) {
+        const prevOpen = S.open;
+        S.open = S.open === id ? null : id; S.err[id] = '';
+        if (prevOpen && prevOpen !== id) patchCard(prevOpen);
+        if (S.open === id && !S.drafts[id]) {
+          const T = DATA.cmt.threads[id]; S.ctx = cmtCtx();
+          const sg = T && window.PulseCmt.freshSugg(T);
+          if (sg) S.drafts[id] = sg.reply;
+          else if (DATA.ai.on && DATA.ai.autoDraft && T && window.PulseCmtCore.level(T)) { patchCard(id); askAI(id); return; }
+        }
+        patchCard(id); const ta = document.querySelector(`[data-cdraft="${CSS.escape(id)}"]`); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return;
+      }
       if ((id = g('csend'))) { sendReply(id); return; }
-      if ((id = g('caskgo'))) { const v = (S.ask[id] || '').trim(); if (!v) { const i = document.querySelector(`[data-cask="${id}"]`); if (i) i.focus(); toast('어떻게 고칠지 적어 주세요'); return; } askAI(id, '', v); return; }
+      if ((id = g('caicancel'))) { S.req[id] = (S.req[id] || 0) + 1; S.ai[id] = {}; patchCard(id); const ta = document.querySelector(`[data-cdraft="${CSS.escape(id)}"]`); if (ta) ta.focus(); return; }
+      if ((id = g('cundo'))) { const h = S.hist[id]; if (h && h.length) { S.drafts[id] = h.pop(); S.err[id] = ''; patchCard(id); const ta = document.querySelector(`[data-cdraft="${CSS.escape(id)}"]`); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } } return; }
+      if ((id = g('caskgo'))) { const v = (S.ask[id] || '').trim(); if (!v) { const i = document.querySelector(`[data-cask="${CSS.escape(id)}"]`); if (i) i.focus(); toast('어떻게 고칠지 적어 주세요'); return; } askAI(id, '', v); return; }
       { const ch = t.closest('[data-chint]'); if (ch) { askAI(ch.dataset.chint, '', ch.dataset.text); return; } }
       if ((id = g('cai'))) { askAI(id, t.closest('[data-cai]').dataset.hint); return; }
       if (t.closest('#cAiAll')) { askAIAll(); return; }
       if (t.closest('#cLikeAll')) { if (S.likeAll) return; S.likeAll = '준비 중…'; drawComments(); let r = null; try { r = await send({ type: 'likeAll' }); } catch (e) { r = { ok: false, error: String(e) }; } S.likeAll = ''; await load(); drawComments(); if (!r) { needReload(); return; } toast(r.ok ? (r.done ? `하트 ${r.done}개를 눌렀어요${r.fail ? ` (${r.fail}개 실패)` : ''}` : '새로 누를 하트가 없어요') : (r.error || '하트를 누르지 못했어요')); return; }
-      { const rl = t.closest('[data-rlike]'); if (rl) { const tid = rl.dataset.rlike, rid = rl.dataset.rid, T = DATA.cmt.threads[tid], R = T && (T.replies || []).find(x => x.id === rid); if (!R) return; S.busy[rid] = 1; drawComments(); const r = await send({ type: 'likeComment', id: tid, rid, on: !R.liked }); S.busy[rid] = 0; await load(); drawComments(); if (!r || !r.ok) toast((r && r.error) || '좋아요를 바꾸지 못했어요'); return; } }
+      { const rl = t.closest('[data-rlike]'); if (rl) { const tid = rl.dataset.rlike, rid = rl.dataset.rid, T = DATA.cmt.threads[tid], R = T && (T.replies || []).find(x => x.id === rid); if (!R) return; S.busy[rid] = 1; patchCard(tid); const r = await send({ type: 'likeComment', id: tid, rid, on: !R.liked }); S.busy[rid] = 0; await load(); patchCard(tid); LAST_SIG = cmtSig(); if (!r || !r.ok) toast((r && r.error) || '좋아요를 바꾸지 못했어요'); return; } }
       if (t.closest('[data-goset]')) { location.hash = '#settings'; return; }
-      if ((id = g('cmore'))) { S.open = 'all:' + id; drawComments(); return; }
-      if ((id = g('cdone'))) { S.kept.set(id, window.PulseCmtCore.level(DATA.cmt.threads[id]) || 'reply'); await send({ type: 'cmtDone', id }); await load(); drawComments(); toast('목록에서 뺐어요. 새 답글이 달리면 다시 나와요'); return; }
-      if ((id = g('clike'))) { const T = DATA.cmt && DATA.cmt.threads[id]; if (!T) return; S.busy[id] = 'like'; drawComments(); const r = await send({ type: 'likeComment', id, on: !T.liked }); S.busy[id] = null; await load(); drawComments(); if (!r || !r.ok) toast((r && r.error) || '좋아요를 바꾸지 못했어요'); return; }
+      if ((id = g('cmore'))) { S.expanded.add(id); patchCard(id); return; }
+      if ((id = g('cdone'))) { S.kept.set(id, window.PulseCmtCore.level(DATA.cmt.threads[id]) || 'reply'); if (S.open === id) S.open = null; await send({ type: 'cmtDone', id }); await load(); patchCard(id); drawNavCount(); syncCmtCounts(); LAST_SIG = cmtSig(); toast('목록에서 뺐어요. 새 답글이 달리면 다시 나와요'); return; }
+      if ((id = g('clike'))) { const T = DATA.cmt && DATA.cmt.threads[id]; if (!T) return; S.busy[id] = 'like'; patchCard(id); const r = await send({ type: 'likeComment', id, on: !T.liked }); S.busy[id] = null; await load(); patchCard(id); LAST_SIG = cmtSig(); if (!r || !r.ok) toast((r && r.error) || '좋아요를 바꾸지 못했어요'); return; }
       const go = t.closest('[data-seg-go]'); if (go) { UI.cview = go.dataset.segGo; saveUI(); render(); return; }
     }
     const more = t.closest('[data-more]');
@@ -691,12 +773,16 @@
     if (e.target.id === 'aiModel') { saveAI({ model: Object.assign({}, DATA.aiCfg.model, { [DATA.aiCfg.provider]: e.target.value }) }); return; }
     if (e.target.id === 'autoLike') { chrome.storage.local.set({ settings: Object.assign({}, DATA.settings, { autoLike: e.target.checked }) }); toast(e.target.checked ? '새 댓글에 하트를 자동으로 눌러요' : '자동 하트를 껐어요'); return; }
     if (e.target.id === 'aiUseSet') { saveAI({ useSettings: e.target.checked }); return; }
+    if (e.target.id === 'aiAutoDraft') { saveAI({ autoDraft: e.target.checked }); return; }
     if (e.target.id === 'aiStyle') { saveAI({ style: e.target.value.trim().slice(0, 600) }); toast('말투 메모를 저장했어요'); return; }
     if (e.target.id === 'cmtNotify') { chrome.storage.local.set({ settings: Object.assign({}, DATA.settings, { cmtNotify: e.target.checked }) }); return; }
     if (e.target.id === 'grp') { UI.group = e.target.checked; saveUI(); setTimeout(render, 220); }
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && SHEET && !document.querySelector('.msheet-back')) closeSheet();
+    if (e.key === 'Escape' && !document.querySelector('.msheet-back')) {
+      if (SHEET) { closeSheet(); return; }
+      if (UI.page === 'comments' && CM().open) { const id = CM().open; CM().open = null; patchCard(id); return; }
+    }
     if (UI.page === 'calendar' && !SHEET && MODEL && MODEL.S.length && !/INPUT|SELECT|TEXTAREA/.test((e.target.tagName || '')) && { ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1 }[e.key]) { e.preventDefault(); window.PulseCal.move(calCtx(), { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key]); render(); }
     if (e.key === 'Enter' && e.target.dataset && e.target.dataset.fam) openSheet(e.target.dataset.fam);
   });

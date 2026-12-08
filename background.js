@@ -464,12 +464,18 @@ async function aiOne(C, T, opts = {}) {
   if (!key) throw new Error('설정에 API 키를 넣어 주세요.');
   const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 60000);
   const settings = cfg.useSettings === false ? '' : await workSettings(T);
-  const run = () => AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: cfg.length || 'long' }, opts)), ac.signal);
+  const len = cfg.length || CK.DEFAULT_LEN;
+  let avoid = opts.avoid || [];
+  if (!avoid.length) {
+    const sg = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {};
+    avoid = Object.entries(sg).filter(([id, g]) => id !== T.id && g && g.reply && C.threads[id] && C.threads[id].sid === T.sid).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 3).map(([, g]) => g.reply);
+  }
+  const run = () => AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: len, avoid }, opts)), ac.signal);
   try {
     let r; try { r = await run(); } catch (e) { if (!e.empty || /거절|성인/.test(e.message)) throw e; r = await run(); }
     // 끝이 잘렸으면 한 번 더: 900자 안으로 끝까지
     if (r.cut || (r.reply || '').length > 1000) {
-      const again = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: cfg.length || 'long' }, opts, { hint: ((opts.hint || '') + '\n방금 답이 너무 길어서 끝이 잘렸어. 같은 내용을 900자 안으로 줄여서 마지막 인사까지 끝까지 써 줘.').trim() })), ac.signal).catch(() => null);
+      const again = await AI.call(cfg, key, AI.buildPrompt(C, T, Object.assign({ style: cfg.style, settings, length: len, avoid }, opts, { hint: ((opts.hint || '') + '\n방금 답이 너무 길어서 끝이 잘렸어. 같은 내용을 900자 안으로 줄여서 마지막 인사까지 끝까지 써 줘.').trim() })), ac.signal).catch(() => null);
       if (again && again.reply && !again.cut && again.reply.length <= 1000) r = again;
     }
     r.usedSettings = !!settings; return r;
@@ -477,8 +483,8 @@ async function aiOne(C, T, opts = {}) {
   catch (e) { if (e.name === 'AbortError') throw new Error('AI 응답이 1분 넘게 없어서 멈췄어요.'); if (e instanceof TypeError) throw new Error('AI 서버에 연결하지 못했어요.'); throw e; }
   finally { clearTimeout(to); }
 }
-const SUGG_V = 2; // 초안 만드는 규칙이 바뀌면 올림 → 예전 초안은 다시 만듦
-async function saveSugg(id, r, basis) { const o = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}; const { cfg } = await aiConf(); o[id] = { reply: r.reply, summary: r.summary, kind: r.kind, at: Date.now(), basis, v: SUGG_V, len: cfg.length || 'long' }; await chrome.storage.local.set({ cmtSugg: o }); }
+const SUGG_V = CK.SUGG_V; // 초안 만드는 규칙이 바뀌면 올림 → 예전 초안은 다시 만듦
+async function saveSugg(id, r, basis) { const o = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}; const { cfg } = await aiConf(); o[id] = { reply: r.reply, summary: r.summary, kind: r.kind, at: Date.now(), basis, v: SUGG_V, len: cfg.length || CK.DEFAULT_LEN }; await chrome.storage.local.set({ cmtSugg: o }); }
 async function aiSuggest({ id, hint, prev }) {
   const C = await cmtGet(), T = C.threads[id]; if (!T) return { ok: false, error: '댓글을 찾지 못했어요.' };
   try { const r = await aiOne(C, T, { hint, prev }); if (!r.reply) throw new Error('AI가 빈 답을 줬어요. 다시 눌러 주세요.'); await saveSugg(id, r, T.lastOther || 0); return Object.assign({ ok: true }, r); }
@@ -492,14 +498,20 @@ async function aiSuggestAll() {
   const tell = (text, done) => chrome.runtime.sendMessage({ type: 'aiProgress', text, done }).catch(() => {});
   let made = 0, failed = 0, lastErr = '';
   try {
-    const C = await cmtGet(), have = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}, len = (await aiConf()).cfg.length || 'long';
-    const ok = g => g && g.v === SUGG_V && (g.len || 'long') === len;
+    const C = await cmtGet(), have = (await chrome.storage.local.get('cmtSugg')).cmtSugg || {}, len = (await aiConf()).cfg.length || CK.DEFAULT_LEN;
+    const ok = g => g && g.v === SUGG_V && (g.len || CK.DEFAULT_LEN) === len;
     const todo = Object.values(C.threads).filter(T => CK.level(T) && !(ok(have[T.id]) && have[T.id].basis === (T.lastOther || 0)))
       .sort((a, b) => (CK.level(a) === 'reply' ? 0 : 1) - (CK.level(b) === 'reply' ? 0 : 1) || (b.lastOther || 0) - (a.lastOther || 0)).slice(0, 40)
       .sort((a, b) => a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0);
+    const recentByWork = new Map();
     for (let i = 0; i < todo.length; i++) {
+      const T = todo[i];
       tell(`추천 답글 ${i + 1}/${todo.length}`);
-      try { const r = await aiOne(C, todo[i]); if (r.reply) { await saveSugg(todo[i].id, r, todo[i].lastOther || 0); made++; tell('', todo[i].id); } }
+      try {
+        const prevs = recentByWork.get(T.sid) || [];
+        const r = await aiOne(C, T, { avoid: prevs.slice(-4) });
+        if (r.reply) { await saveSugg(T.id, r, T.lastOther || 0); prevs.push(r.reply); recentByWork.set(T.sid, prevs); made++; tell('', T.id); }
+      }
       catch (e) { failed++; lastErr = String(e.message || e); if (/키가 맞지|잔액|골라 주세요|넣어 주세요/.test(lastErr)) break; }
       await sleep(300);
     }
